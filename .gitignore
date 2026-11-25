@@ -11,9 +11,26 @@ godot_office/tools/
 release/
 outputs/scripts/
 outputs/code-backups/
+outputs/projects/
+outputs/publisher-draft-verification.json
+inputs/authorized_videos/*
+!inputs/authorized_videos/README.md
+godot_office/models/
+
+# Local chat data
+chat_history.json
+chat_history.tmp
+agents_roster.json
+agents_roster.tmp
+task_history.json
+task_history.tmp
+publisher_queue.json
+publisher_queue.tmp
 
 # Local credentials and logs
 .env
 .env.*
 !.env.example
 *.log
+
+godot_office/main.gd.txt

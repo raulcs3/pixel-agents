@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "bitcoin": {"appearance_id": "milo-default", "tier": "free", "skin": "c98461", "hair": "25252c", "shirt": "287b9d", "pants": "354253", "accent": "e4c95e", "glasses": true, "style": "short"},
+    "altcoins": {"appearance_id": "mika-default", "tier": "free", "skin": "f0c7a0", "hair": "ddbd75", "shirt": "548b64", "pants": "435c72", "accent": "d7e5cb", "glasses": false, "style": "long"},
+    "news": {"appearance_id": "nia-default", "tier": "free", "skin": "a86d54", "hair": "30252d", "shirt": "b96560", "pants": "46394d", "accent": "e8d6b7", "glasses": true, "style": "bob"},
+    "opportunities": {"appearance_id": "teo-default", "tier": "free", "skin": "e4b181", "hair": "a64f35", "shirt": "8972ac", "pants": "424459", "accent": "e1c65e", "glasses": false, "style": "curly"},
+    "presenter": {"appearance_id": "luz-default", "tier": "free", "skin": "cc8b70", "hair": "53382c", "shirt": "d3a947", "pants": "394b55", "accent": "cde1dd", "glasses": false, "style": "headset"},
+    "programmer": {"appearance_id": "ada-default", "tier": "free", "skin": "dfaa8a", "hair": "332b42", "shirt": "3c9a9a", "pants": "354253", "accent": "72d7d3", "glasses": true, "style": "short"}
+  },
+  "catalog": {
+    "agent_appearances": [
+      {"id": "milo-default", "tier": "free", "status": "active"},
+      {"id": "mika-default", "tier": "free", "status": "active"},
+      {"id": "nia-default", "tier": "free", "status": "active"},
+      {"id": "teo-default", "tier": "free", "status": "active"},
+      {"id": "luz-default", "tier": "free", "status": "active"},
+      {"id": "ada-default", "tier": "free", "status": "active"},
+      {"id": "future-agent-skins", "tier": "premium", "status": "planned", "enabled": false}
+    ],
+    "office_themes": [
+      {"id": "office-current", "name": "Oficina actual", "tier": "free", "status": "active"},
+      {"id": "office-japanese", "name": "Japonesa", "tier": "premium", "status": "planned", "enabled": false},
+      {"id": "office-cyberpunk", "name": "Cyberpunk", "tier": "premium", "status": "planned", "enabled": false},
+      {"id": "office-futuristic", "name": "Futurista", "tier": "premium", "status": "planned", "enabled": false},
+      {"id": "office-gaming", "name": "Gaming", "tier": "premium", "status": "planned", "enabled": false},
+      {"id": "office-minimal", "name": "Minimalista", "tier": "premium", "status": "planned", "enabled": false},
+      {"id": "office-retro", "name": "Retro", "tier": "premium", "status": "planned", "enabled": false},
+      {"id": "office-luxury", "name": "Lujo", "tier": "premium", "status": "planned", "enabled": false}
+    ]
+  }
+}

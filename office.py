@@ -7,8 +7,10 @@ from email.utils import parsedate_to_datetime
 from html import unescape
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from urllib.parse import urlparse
+from urllib.parse import quote, urlencode, urlparse
 import re
+import subprocess
+import textwrap
 import xml.etree.ElementTree as ET
 import json
 import os
@@ -19,16 +21,34 @@ from uuid import uuid4
 
 
 HOST = "127.0.0.1"
-PORT = 8765
+PORT = int(os.environ.get("PIXEL_AGENTS_PORT", "8765"))
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 MODEL = "qwen3:4b-instruct"
 PAGE = Path(__file__).with_name("index.html")
 APP_HOME = Path(os.environ.get("PIXEL_AGENTS_HOME", Path(__file__).parent))
 OUTPUT_DIR = APP_HOME / "outputs" / "scripts"
 WORKSPACE_ROOT = Path(os.environ.get("PIXEL_AGENTS_WORKSPACE", "")).resolve() if os.environ.get("PIXEL_AGENTS_WORKSPACE") else None
+PROJECT_ROOT = WORKSPACE_ROOT if WORKSPACE_ROOT is not None else APP_HOME
+AUTHORIZED_VIDEO_DIR = PROJECT_ROOT / "inputs" / "authorized_videos"
+CLIP_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "projects"
+MEDIA_TOOLS_DIR = PROJECT_ROOT / "godot_office" / "tools"
+FFMPEG_BIN_DIR = MEDIA_TOOLS_DIR / "media" / "ffmpeg" / "bin"
+CLIPPER_PYTHON = MEDIA_TOOLS_DIR / "clipper-venv" / "Scripts" / "python.exe"
+WHISPER_HELPER = PROJECT_ROOT / "scripts" / "transcribe_video.py"
+WHISPER_MODEL_CACHE = PROJECT_ROOT / "godot_office" / "models" / "faster-whisper"
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+MAX_VIDEO_SIZE_BYTES = 1_500_000_000
+MAX_VIDEO_DURATION_SECONDS = 1800
 CODE_EXTENSIONS = {".gd", ".py", ".html", ".ps1", ".tscn", ".cfg", ".md"}
 CODE_IGNORED_DIRS = {".git", ".godot", ".user", ".codex", ".agents", ".aws", ".vscode", "release", "outputs", "tools", "__pycache__", "node_modules"}
 CODE_MAX_FILE_BYTES = 160_000
+CHAT_MAX_MESSAGES = 24
+CHAT_HISTORY_PATH = APP_HOME / "chat_history.json"
+AGENT_ROSTER_PATH = APP_HOME / "agents_roster.json"
+TASK_HISTORY_PATH = APP_HOME / "task_history.json"
+TASK_HISTORY_LIMIT = 500
+PUBLISHER_QUEUE_PATH = APP_HOME / "publisher_queue.json"
+PUBLISHER_QUEUE_LIMIT = 250
 RESEARCH_FEEDS = {
     "bitcoin_optech": {
         "name": "Bitcoin Optech",
@@ -36,6 +56,7 @@ RESEARCH_FEEDS = {
         "host": "bitcoinops.org",
     },
 }
+SCOUT_API_URL = "https://commons.wikimedia.org/w/api.php"
 AGENTS = {
     "bitcoin": {
         "name": "Analista Bitcoin",
@@ -56,7 +77,8 @@ AGENTS = {
         ),
     },
     "news": {
-        "name": "Agente de Noticias",
+        "name": "Scout",
+        "role": "Scout",
         "system": (
             "Eres el agente de noticias cripto. Resume y contextualiza las fuentes incluidas "
             "en la tarea. Distingue hechos confirmados, declaraciones y rumores. Si no se "
@@ -74,11 +96,22 @@ AGENTS = {
         ),
     },
     "presenter": {
-        "name": "Presentador",
+        "name": "Clipper",
+        "role": "Clipper",
         "system": (
             "Eres el agente de presentación de contenido cripto. Convierte las notas de la tarea "
             "en un guion hablado natural en español, con gancho, desarrollo y cierre. No añadas "
             "afirmaciones que no estén en las notas; conserva las advertencias y matices."
+        ),
+    },
+    "publisher": {
+        "name": "Publisher",
+        "role": "Publisher",
+        "system": (
+            "Eres Publisher, un editor de metadatos para clips. Crea títulos claros, descripciones fieles "
+            "y hashtags relevantes basados únicamente en el texto proporcionado. No inventes personas, "
+            "hechos ni promesas. Devuelve únicamente JSON válido con title, description y hashtags. "
+            "Responde en el idioma solicitado."
         ),
     },
     "programmer": {
@@ -88,6 +121,7 @@ AGENTS = {
 }
 
 state_lock = Lock()
+chat_history: dict[str, list[dict[str, str]]] = {agent_id: [] for agent_id in AGENTS}
 state = {
     "agent_id": "bitcoin",
     "selected_agent": "bitcoin",
@@ -99,8 +133,82 @@ state = {
     "phase": "",
     "sources": [],
     "script_path": "",
+    "task_id": "",
+    "scout_topic": "",
+    "scout_results": [],
     "pending_code_draft": {},
 }
+
+
+DEFAULT_AGENT_IDS = tuple(AGENTS)
+DEFAULT_ACTIVE_AGENT_IDS = ({"news", "presenter", "publisher"} if os.environ.get("PIXEL_AGENTS_PORT") else set(DEFAULT_AGENT_IDS))
+MAX_ACTIVE_AGENTS = 6
+DEFAULT_AGENT_ROLES = {
+    "bitcoin": "Bitcoin", "altcoins": "Altcoins", "news": "Scout",
+    "opportunities": "Oportunidades", "presenter": "Clipper", "publisher": "Publisher", "programmer": "Programación",
+}
+active_agent_ids: set[str] = set(DEFAULT_ACTIVE_AGENT_IDS)
+
+
+def roster_payload() -> list[dict[str, object]]:
+    return [
+        {"id": agent_id, "name": AGENTS[agent_id]["name"],
+         "role": AGENTS[agent_id].get("role", DEFAULT_AGENT_ROLES.get(agent_id, AGENTS[agent_id]["name"])),
+         "custom": bool(AGENTS[agent_id].get("custom", False)), "active": agent_id in active_agent_ids}
+        for agent_id in AGENTS
+    ]
+
+
+def persist_agent_roster() -> None:
+    try:
+        AGENT_ROSTER_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = AGENT_ROSTER_PATH.with_suffix(".tmp")
+        custom_agents = [
+            {"id": agent_id, "name": details["name"], "role": details["role"], "system": details["system"]}
+            for agent_id, details in AGENTS.items() if details.get("custom") is True
+        ]
+        temporary.write_text(
+            json.dumps({
+                "active_agents": [agent_id for agent_id in AGENTS if agent_id in active_agent_ids],
+                "custom_agents": custom_agents,
+            }, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        temporary.replace(AGENT_ROSTER_PATH)
+    except OSError:
+        pass
+
+
+def load_agent_roster() -> None:
+    global active_agent_ids
+    try:
+        saved = json.loads(AGENT_ROSTER_PATH.read_text(encoding="utf-8"))
+        if isinstance(saved, dict):
+            custom_agents = saved.get("custom_agents", [])
+            if isinstance(custom_agents, list):
+                for item in custom_agents:
+                    if not isinstance(item, dict):
+                        continue
+                    agent_id = str(item.get("id", ""))
+                    name = str(item.get("name", "")).strip()[:40]
+                    role = str(item.get("role", "")).strip()[:64]
+                    system = str(item.get("system", "")).strip()[:1600]
+                    if agent_id.startswith("custom_") and name and role and system:
+                        AGENTS[agent_id] = {"name": name, "role": role, "system": system, "custom": True}
+            listed = saved.get("active_agents", [])
+            if isinstance(listed, list):
+                restored = {str(agent_id) for agent_id in listed if str(agent_id) in AGENTS}
+                if restored:
+                    active_agent_ids = restored
+    except (OSError, json.JSONDecodeError):
+        pass
+    if not active_agent_ids:
+        active_agent_ids = set(DEFAULT_ACTIVE_AGENT_IDS)
+    if state["selected_agent"] not in active_agent_ids:
+        state["selected_agent"] = next(agent_id for agent_id in AGENTS if agent_id in active_agent_ids)
+
+
+load_agent_roster()
 
 
 class ArticleText(HTMLParser):
@@ -192,16 +300,119 @@ def get_latest_research_item(source_id: str) -> dict:
     return {"source": source["name"], "title": title, "published": published, "url": link, "text": article_text[:5200]}
 
 
-def call_ollama(agent_id: str, task: str) -> str:
+def _plain_metadata(metadata: dict, key: str, default: str = "No indicado") -> str:
+    item = metadata.get(key, {})
+    value = item.get("value", "") if isinstance(item, dict) else ""
+    value = unescape(re.sub(r"<[^>]*>", " ", str(value)))
+    value = re.sub(r"\s+", " ", value).strip()
+    return value or default
+
+
+def _duration_seconds(metadata: dict) -> int | None:
+    raw = _plain_metadata(metadata, "Duration", "")
+    if not raw:
+        return None
+    clock = re.search(r"(?:(\d+):)?(\d{1,2}):(\d{2})", raw)
+    if clock:
+        return int(clock.group(1) or 0) * 3600 + int(clock.group(2)) * 60 + int(clock.group(3))
+    seconds = re.search(r"(\d+(?:\.\d+)?)\s*(?:s|sec|second)", raw, re.IGNORECASE)
+    return round(float(seconds.group(1))) if seconds else None
+
+
+def scout_wikimedia_videos(topic: str, limit: int = 8) -> list[dict[str, object]]:
+    """Searches Commons metadata only; it never downloads a media file."""
+    params = urlencode({
+        "action": "query", "format": "json", "formatversion": "2",
+        "generator": "search", "gsrsearch": f"{topic} filetype:video",
+        "gsrnamespace": "6", "gsrlimit": str(limit),
+        "prop": "imageinfo|extracts", "iiprop": "url|mime|size|extmetadata",
+        "iiurlwidth": "480", "exintro": "1", "explaintext": "1",
+    })
+    request = Request(
+        f"{SCOUT_API_URL}?{params}",
+        headers={"User-Agent": "PixelAgentsLocal/1.0 (local content research; https://commons.wikimedia.org/wiki/Commons:API)"},
+    )
+    with urlopen(request, timeout=25) as response:
+        payload = json.loads(response.read(2_000_000).decode("utf-8"))
+    pages = payload.get("query", {}).get("pages", [])
+    if not isinstance(pages, list):
+        return []
+    query_terms = {term.casefold() for term in re.findall(r"[\w-]{3,}", topic)}
+    candidates: list[dict[str, object]] = []
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        imageinfo = page.get("imageinfo", [])
+        if not imageinfo or not isinstance(imageinfo[0], dict):
+            continue
+        info = imageinfo[0]
+        mime = str(info.get("mime", ""))
+        if not mime.startswith("video/"):
+            continue
+        metadata = info.get("extmetadata", {})
+        if not isinstance(metadata, dict):
+            metadata = {}
+        title = str(page.get("title", "Archivo sin título"))
+        title = title.removeprefix("File:").replace("_", " ")
+        description = str(page.get("extract", "")).strip()[:800]
+        license_name = _plain_metadata(metadata, "LicenseShortName", "No identificada")
+        license_terms = _plain_metadata(metadata, "UsageTerms", "Revisar condiciones en la fuente")
+        normalized_license = re.sub(r"[^a-z0-9]+", " ", (license_name + " " + license_terms).casefold())
+        license_editable = (
+            "cc0" in normalized_license
+            or "public domain" in normalized_license
+            or "dominio publico" in normalized_license
+            or ("cc by" in normalized_license and " nc " not in f" {normalized_license} " and " nd " not in f" {normalized_license} ")
+        )
+        seconds = _duration_seconds(metadata)
+        size_bytes = int(info.get("size", 0) or 0)
+        searchable = (title + " " + description).casefold()
+        matches = sum(1 for term in query_terms if term in searchable)
+        score = 38 + min(22, matches * 11)
+        reasons = ["Coincidencia temática en metadatos" if matches else "Resultado del catálogo abierto para la temática"]
+        if seconds is not None and 15 <= seconds <= 120:
+            score += 15
+            reasons.append("Duración en rango corto (estimación por metadatos)")
+        if license_editable:
+            score += 15
+            reasons.append("Metadatos indican licencia CC0/CC BY o dominio público; revisar atribución y condiciones")
+        score = min(90, score)
+        file_page = "https://commons.wikimedia.org/wiki/" + quote(str(page.get("title", "")).replace(" ", "_"), safe=":/_()")
+        candidates.append({
+            "title": title,
+            "source": "Wikimedia Commons",
+            "url": file_page,
+            "original_url": str(info.get("url", "")),
+            "duration_seconds": seconds,
+            "duration": f"{seconds // 60}:{seconds % 60:02d}" if seconds is not None else "No indicada por la API",
+            "interesting_moment": "Pendiente: analizar/transcribir el vídeo antes de proponer un intervalo.",
+            "reason": "; ".join(reasons),
+            "viral_potential_score": score,
+            "score_basis": "Heurística de coincidencia temática, duración y licencia. No mide audio, retención ni tendencias.",
+            "license": license_name,
+            "usage_terms": license_terms,
+            "license_editable_hint": license_editable,
+            "creator": _plain_metadata(metadata, "Artist"),
+            "description": description,
+            "size_bytes": size_bytes,
+            "media_type": mime,
+        })
+    return candidates
+
+
+def call_ollama_messages(
+    agent_id: str,
+    messages: list[dict[str, str]],
+    *,
+    system_override: str | None = None,
+    num_predict: int = 512,
+) -> str:
     agent = AGENTS[agent_id]
     payload = {
         "model": MODEL,
         "stream": False,
-        "options": {"num_ctx": 4096, "num_predict": 512, "temperature": 0.2},
-        "messages": [
-            {"role": "system", "content": agent["system"]},
-            {"role": "user", "content": task},
-        ],
+        "options": {"num_ctx": 4096, "num_predict": num_predict, "temperature": 0.2},
+        "messages": [{"role": "system", "content": system_override or agent["system"]}, *messages],
     }
     request = Request(
         OLLAMA_URL,
@@ -211,6 +422,260 @@ def call_ollama(agent_id: str, task: str) -> str:
     )
     with urlopen(request, timeout=300) as response:
         return json.loads(response.read().decode("utf-8"))["message"]["content"].strip()
+
+
+def call_ollama(agent_id: str, task: str) -> str:
+    return call_ollama_messages(agent_id, [{"role": "user", "content": task}])
+
+
+def persist_chat_history() -> None:
+    try:
+        CHAT_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = CHAT_HISTORY_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps(chat_history, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(CHAT_HISTORY_PATH)
+    except OSError:
+        # El fallo de persistencia no debe impedir que el agente responda.
+        pass
+
+
+def load_chat_history() -> None:
+    global chat_history
+    try:
+        saved = json.loads(CHAT_HISTORY_PATH.read_text(encoding="utf-8"))
+        if isinstance(saved, dict):
+            for agent_id in AGENTS:
+                messages = saved.get(agent_id, [])
+                if isinstance(messages, list):
+                    valid = [
+                        {"role": item["role"], "content": item["content"]}
+                        for item in messages
+                        if isinstance(item, dict)
+                        and item.get("role") in {"user", "assistant"}
+                        and isinstance(item.get("content"), str)
+                    ]
+                    chat_history[agent_id] = valid[-CHAT_MAX_MESSAGES:]
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
+load_chat_history()
+
+
+task_history: list[dict[str, object]] = []
+
+
+def persist_task_history() -> None:
+    try:
+        TASK_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = TASK_HISTORY_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps(task_history[-TASK_HISTORY_LIMIT:], ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(TASK_HISTORY_PATH)
+    except OSError:
+        # Un fallo de historial no debe impedir que el agente termine la tarea.
+        pass
+
+
+def load_task_history() -> None:
+    global task_history
+    try:
+        saved = json.loads(TASK_HISTORY_PATH.read_text(encoding="utf-8"))
+        if isinstance(saved, list):
+            task_history = [item for item in saved if isinstance(item, dict)][-TASK_HISTORY_LIMIT:]
+    except (OSError, json.JSONDecodeError):
+        task_history = []
+
+
+def create_task_record(agent_id: str, task: str, responsible_name: str | None = None) -> str:
+    task_id = str(uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    record: dict[str, object] = {
+        "id": task_id,
+        "agent_id": agent_id,
+        "responsible_agent": responsible_name or AGENTS[agent_id]["name"],
+        "task": task,
+        "state": "Trabajando",
+        "started_at": now,
+        "finished_at": None,
+        "result": "",
+        "files": [],
+        "errors": [],
+        "messages": [{"type": "task.started", "at": now, "agent_id": agent_id}],
+    }
+    task_history.append(record)
+    del task_history[:-TASK_HISTORY_LIMIT]
+    persist_task_history()
+    return task_id
+
+
+def finish_task_record(task_id: str, *, result: str = "", error: str = "", files: list[str] | None = None) -> None:
+    if not task_id:
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    with state_lock:
+        for record in reversed(task_history):
+            if record.get("id") != task_id:
+                continue
+            record["state"] = "Error" if error else "Completado"
+            record["finished_at"] = now
+            record["result"] = result
+            record["files"] = files or []
+            record["errors"] = ([error] if error else [])
+            record["messages"].append({"type": "task.failed" if error else "task.completed", "at": now, "agent_id": record["agent_id"]})
+            persist_task_history()
+            return
+
+
+load_task_history()
+
+
+publisher_queue: list[dict[str, object]] = []
+
+
+def persist_publisher_queue() -> None:
+    try:
+        PUBLISHER_QUEUE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = PUBLISHER_QUEUE_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps(publisher_queue[-PUBLISHER_QUEUE_LIMIT:], ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(PUBLISHER_QUEUE_PATH)
+    except OSError:
+        pass
+
+
+def load_publisher_queue() -> None:
+    try:
+        saved = json.loads(PUBLISHER_QUEUE_PATH.read_text(encoding="utf-8"))
+        if isinstance(saved, list):
+            publisher_queue.extend(item for item in saved if isinstance(item, dict))
+            del publisher_queue[:-PUBLISHER_QUEUE_LIMIT]
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
+load_publisher_queue()
+
+
+def list_publisher_clips() -> list[dict[str, object]]:
+    if not CLIP_OUTPUT_DIR.is_dir():
+        return []
+    root = CLIP_OUTPUT_DIR.resolve()
+    clips: list[dict[str, object]] = []
+    for path in CLIP_OUTPUT_DIR.rglob("*.mp4"):
+        try:
+            resolved = path.resolve(strict=True)
+            if root not in resolved.parents or not resolved.is_file():
+                continue
+            clips.append({
+                "clip": resolved.relative_to(root).as_posix(),
+                "name": resolved.name,
+                "modified_at": datetime.fromtimestamp(resolved.stat().st_mtime, timezone.utc).isoformat(),
+                "size_bytes": resolved.stat().st_size,
+            })
+        except OSError:
+            continue
+    clips.sort(key=lambda item: str(item["modified_at"]), reverse=True)
+    return clips[:100]
+
+
+def resolve_publisher_clip(relative_path: str) -> Path:
+    root = CLIP_OUTPUT_DIR.resolve(strict=True)
+    clip = (CLIP_OUTPUT_DIR / relative_path).resolve(strict=True)
+    if root not in clip.parents or not clip.is_file() or clip.suffix.lower() != ".mp4":
+        raise ValueError("Selecciona un MP4 generado en outputs/projects.")
+    if clip.stat().st_size > MAX_VIDEO_SIZE_BYTES:
+        raise ValueError("El vídeo supera el límite de 1,5 GB.")
+    return clip
+
+
+def publication_context(clip: Path) -> str:
+    sibling = clip.parent / "transcript.json"
+    try:
+        transcript = json.loads(sibling.read_text(encoding="utf-8"))
+        segments = transcript.get("segments", [])
+        text = " ".join(str(item.get("text", "")).strip() for item in segments if isinstance(item, dict))
+        return text[:6000]
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return f"Nombre del archivo de vídeo: {clip.stem}. No hay transcripción disponible."
+
+
+def update_task_needs_approval(task_id: str, result: str, files: list[str]) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    with state_lock:
+        for record in reversed(task_history):
+            if record.get("id") == task_id:
+                record["state"] = "Necesita aprobación"
+                record["finished_at"] = now
+                record["result"] = result
+                record["files"] = files
+                record["messages"].append({"type": "publisher.needs_approval", "at": now, "agent_id": "publisher"})
+                persist_task_history()
+                return
+
+
+def publisher_metadata(clip: Path, platform: str, language: str) -> dict[str, object]:
+    context = publication_context(clip)
+    platform_name = "YouTube Shorts" if platform == "youtube_shorts" else "TikTok"
+    prompt = (
+        f"Prepara metadatos para {platform_name}, en {language}. El clip proviene de este texto transcrito. "
+        "Escribe un título breve, una descripción fiel y de 3 a 8 hashtags. No afirmes que el vídeo fue "
+        "publicado ni que algo es tendencia; no añadas hechos que no estén en el texto. "
+        "Devuelve solo JSON con title (string), description (string) y hashtags (array de strings).\n\n"
+        f"Clip: {clip.stem}\nTranscripción: {context}"
+    )
+    answer = call_ollama_messages(
+        "publisher", [{"role": "user", "content": prompt}],
+        system_override=str(AGENTS["publisher"]["system"]), num_predict=700,
+    )
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", answer.strip(), flags=re.IGNORECASE)
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("Publisher no devolvió metadatos JSON válidos.")
+    parsed = json.loads(cleaned[start:end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("Publisher devolvió un formato de publicación no válido.")
+    title = str(parsed.get("title", "")).strip()[:100]
+    description = str(parsed.get("description", "")).strip()[:5000]
+    raw_tags = parsed.get("hashtags", [])
+    if not title or not description or not isinstance(raw_tags, list):
+        raise ValueError("Falta el título, la descripción o los hashtags del borrador.")
+    hashtags: list[str] = []
+    for tag in raw_tags:
+        normalized = re.sub(r"[^\w\u0080-\uffff]", "", str(tag).lstrip("#"), flags=re.UNICODE)
+        if normalized and f"#{normalized}" not in hashtags:
+            hashtags.append(f"#{normalized}")
+        if len(hashtags) >= 8:
+            break
+    if len(hashtags) < 3:
+        raise ValueError("Publisher debe proponer al menos tres hashtags.")
+    return {
+        "title": title,
+        "description": description,
+        "hashtags": hashtags,
+        "suggested_schedule": "Sin métricas de audiencia; prueba entre 18:00 y 21:00 en tu zona y ajusta según resultados.",
+    }
+
+
+def run_chat(agent_id: str, message: str) -> None:
+    try:
+        with state_lock:
+            conversation = list(chat_history.get(agent_id, []))
+        answer = call_ollama_messages(agent_id, conversation)
+        with state_lock:
+            chat_history[agent_id].append({"role": "assistant", "content": answer})
+            chat_history[agent_id] = chat_history[agent_id][-CHAT_MAX_MESSAGES:]
+            persist_chat_history()
+            if state["agent_id"] == agent_id and state["task"] == message:
+                state.update(status="done", result=answer, error="", phase="Respuesta del chat lista")
+    except (HTTPError, URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
+        if isinstance(exc, HTTPError):
+            detail = exc.read().decode("utf-8", errors="replace")
+        elif isinstance(exc, URLError):
+            detail = str(exc.reason)
+        else:
+            detail = str(exc)
+        with state_lock:
+            if state["agent_id"] == agent_id and state["task"] == message:
+                state.update(status="error", error=detail, result="", phase="Error en el chat")
 
 
 def code_workspace() -> Path:
@@ -396,12 +861,13 @@ def apply_code_proposal(draft_id: str) -> dict:
     return {"applied": True, "path": str(file_path), "backup": str(backup_path), "summary": draft["summary"]}
 
 
-def run_agent(agent_id: str, task: str) -> None:
+def run_agent(agent_id: str, task: str, task_id: str = "") -> None:
     try:
         answer = call_ollama(agent_id, task)
         with state_lock:
             if state["agent_id"] == agent_id and state["task"] == task:
                 state.update(status="done", result=answer.strip(), error="")
+        finish_task_record(task_id, result=answer.strip())
     except (HTTPError, URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
         if isinstance(exc, HTTPError):
             detail = exc.read().decode("utf-8", errors="replace")
@@ -412,6 +878,249 @@ def run_agent(agent_id: str, task: str) -> None:
         with state_lock:
             if state["agent_id"] == agent_id and state["task"] == task:
                 state.update(status="error", error=detail, result="")
+        finish_task_record(task_id, error=detail)
+
+
+def update_task_record_state(task_id: str, status: str, event_type: str, payload: dict[str, object] | None = None) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    with state_lock:
+        for record in reversed(task_history):
+            if record.get("id") == task_id:
+                record["state"] = status
+                record["messages"].append({"type": event_type, "at": now, "payload": payload or {}})
+                persist_task_history()
+                return
+
+
+def _set_clipper_phase(task_id: str, phase: str, task_state: str, event_type: str) -> None:
+    update_task_record_state(task_id, task_state, event_type, {"phase": phase})
+    with state_lock:
+        if state.get("task_id") == task_id:
+            state["phase"] = phase
+
+
+def _run_media_command(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(f"La herramienta superó el límite de {timeout // 60} minutos.") from exc
+
+
+def list_authorized_videos() -> list[dict[str, object]]:
+    root = AUTHORIZED_VIDEO_DIR.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    files: list[dict[str, object]] = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name.casefold()):
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_file() or resolved.parent != root or resolved.suffix.lower() not in VIDEO_EXTENSIONS:
+                continue
+            size = resolved.stat().st_size
+            if size <= MAX_VIDEO_SIZE_BYTES:
+                files.append({"name": resolved.name, "size_bytes": size, "extension": resolved.suffix.lower()})
+        except OSError:
+            continue
+    return files[:100]
+
+
+def probe_authorized_video(path: Path) -> dict[str, object]:
+    ffprobe = FFMPEG_BIN_DIR / "ffprobe.exe"
+    if not ffprobe.is_file():
+        raise FileNotFoundError("No encuentro ffprobe. Ejecuta scripts/install-media-tools.ps1.")
+    result = _run_media_command([
+        str(ffprobe), "-v", "error", "-show_entries", "format=duration,format_name:stream=codec_type,width,height",
+        "-of", "json", str(path),
+    ], timeout=30)
+    if result.returncode != 0:
+        raise ValueError(result.stderr.strip() or "FFprobe no pudo leer este vídeo.")
+    metadata = json.loads(result.stdout)
+    streams = metadata.get("streams", [])
+    if not any(stream.get("codec_type") == "video" for stream in streams):
+        raise ValueError("El archivo no contiene una pista de vídeo.")
+    if not any(stream.get("codec_type") == "audio" for stream in streams):
+        raise ValueError("El vídeo no tiene audio para transcribir.")
+    duration = float(metadata.get("format", {}).get("duration", 0))
+    if duration <= 0 or duration > MAX_VIDEO_DURATION_SECONDS:
+        raise ValueError("La duración debe estar entre 1 segundo y 30 minutos en esta versión.")
+    return {"duration_seconds": duration, "format": metadata.get("format", {}).get("format_name", ""), "streams": streams}
+
+
+def choose_transcript_window(segments: list[dict[str, object]], media_duration: float) -> tuple[float, float, str]:
+    target = min(45.0, media_duration)
+    if target < 12:
+        start = 0.0
+        end = media_duration
+    else:
+        last_start = max(0.0, media_duration - target)
+        starts = [float(index) for index in range(0, int(last_start) + 1, 4)]
+        starts.append(last_start)
+        def speech_density(candidate: float) -> tuple[float, float]:
+            finish = candidate + target
+            count = 0.0
+            emphasis = 0.0
+            for item in segments:
+                seg_start, seg_end = float(item.get("start", 0)), float(item.get("end", 0))
+                overlap = max(0.0, min(finish, seg_end) - max(candidate, seg_start))
+                if overlap <= 0:
+                    continue
+                text = str(item.get("text", ""))
+                words = len(re.findall(r"\b[\w']+\b", text))
+                count += words * min(1.0, overlap / max(0.1, seg_end - seg_start))
+                emphasis += len(re.findall(r"[!?]", text))
+            return count + min(5.0, emphasis * 0.75), candidate
+        start = max(starts, key=speech_density)
+        end = min(media_duration, start + target)
+    excerpt = " ".join(str(item.get("text", "")).strip() for item in segments if float(item.get("end", 0)) > start and float(item.get("start", 0)) < end)
+    reason = "Intervalo automático por densidad de voz y signos enfáticos detectados en la transcripción. Revisar el corte antes de publicar."
+    if not excerpt:
+        raise ValueError("La transcripción no contiene voz en el intervalo seleccionado.")
+    return start, end, reason
+
+
+def translate_caption_segments(segments: list[dict[str, object]], source_language: str, target_language: str) -> list[str]:
+    if target_language == source_language:
+        return [str(item.get("text", "")).strip() for item in segments]
+    texts = [{"index": index, "text": str(item.get("text", "")).strip()} for index, item in enumerate(segments)]
+    prompt = (
+        f"Traduce cada texto de subtítulo del idioma {source_language} al idioma {target_language}. "
+        "Conserva sentido, nombres propios y tono; no añadas hechos ni notas. "
+        "Devuelve JSON válido y nada más con la forma {\"translations\":[{\"index\":0,\"text\":\"...\"}]}. "
+        "Incluye exactamente un resultado por índice y conserva el orden.\n\n" + json.dumps(texts, ensure_ascii=False)
+    )
+    answer = call_ollama_messages(
+        "presenter",
+        [{"role": "user", "content": prompt}],
+        system_override="Eres un traductor local de subtítulos. Traduces sin resumir, sin añadir contenido y preservando cada unidad numerada.",
+        num_predict=1600,
+    )
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", answer.strip(), flags=re.IGNORECASE)
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("El modelo local no devolvió las traducciones en JSON válido.")
+    parsed = json.loads(cleaned[start:end + 1])
+    translations = parsed.get("translations") if isinstance(parsed, dict) else None
+    if not isinstance(translations, list):
+        raise ValueError("El modelo local devolvió un formato de traducción no válido.")
+    by_index = {int(item["index"]): str(item["text"]).strip() for item in translations if isinstance(item, dict) and "index" in item and "text" in item}
+    if len(by_index) != len(segments) or any(index not in by_index or not by_index[index] for index in range(len(segments))):
+        raise ValueError("La traducción local no incluye todos los subtítulos; vuelve a intentarlo.")
+    return [by_index[index] for index in range(len(segments))]
+
+
+def _srt_timestamp(seconds: float) -> str:
+    milliseconds = max(0, round(seconds * 1000))
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    whole_seconds, millis = divmod(remainder, 1000)
+    return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
+
+
+def write_srt(path: Path, segments: list[dict[str, object]], captions: list[str], clip_start: float, clip_end: float) -> None:
+    blocks: list[str] = []
+    for index, (item, caption) in enumerate(zip(segments, captions), start=1):
+        start = max(0.0, float(item.get("start", 0)) - clip_start)
+        end = min(clip_end - clip_start, float(item.get("end", 0)) - clip_start)
+        if end <= start or not caption:
+            continue
+        wrapped = "\n".join(textwrap.wrap(caption, width=34) or [caption])
+        blocks.append(f"{index}\n{_srt_timestamp(start)} --> {_srt_timestamp(end)}\n{wrapped}")
+    if not blocks:
+        raise ValueError("No hay subtítulos dentro del fragmento elegido.")
+    path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8-sig")
+
+
+def ffmpeg_subtitle_filter(path: Path) -> str:
+    escaped = str(path.resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    style = "FontName=Arial,FontSize=44,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV=140"
+    return f"subtitles=filename='{escaped}':force_style='{style}'"
+
+
+def export_vertical_clip(source: Path, srt_path: Path, output: Path, start: float, end: float) -> str:
+    ffmpeg = FFMPEG_BIN_DIR / "ffmpeg.exe"
+    duration = end - start
+    video_filter = f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,{ffmpeg_subtitle_filter(srt_path)}"
+    base_args = [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", str(source),
+        "-t", f"{duration:.3f}", "-vf", video_filter, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-map", "0:v:0", "-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output),
+    ]
+    encoder_probe = _run_media_command([str(ffmpeg), "-hide_banner", "-encoders"], timeout=30)
+    if "h264_nvenc" in encoder_probe.stdout:
+        gpu = _run_media_command(base_args[:-1] + ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "22", base_args[-1]], timeout=1800)
+        if gpu.returncode == 0:
+            return "h264_nvenc"
+        output.unlink(missing_ok=True)
+    cpu_args = base_args[:-1] + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", base_args[-1]]
+    cpu = _run_media_command(cpu_args, timeout=1800)
+    if cpu.returncode != 0:
+        output.unlink(missing_ok=True)
+        raise RuntimeError(cpu.stderr.strip() or "FFmpeg no pudo exportar el clip vertical.")
+    return "libx264"
+
+
+def run_clipper_task(task_id: str, source: Path, target_languages: list[str]) -> None:
+    files: list[str] = []
+    try:
+        _set_clipper_phase(task_id, "Clipper · analizando el vídeo y el audio", "Trabajando", "clipper.probe.started")
+        metadata = probe_authorized_video(source)
+        duration = float(metadata["duration_seconds"])
+        stamp = datetime.now().astimezone()
+        run_dir = CLIP_OUTPUT_DIR / safe_filename(source.stem) / stamp.strftime("%Y-%m-%d") / task_id[:8]
+        run_dir.mkdir(parents=True, exist_ok=False)
+        transcript_path = run_dir / "transcript.json"
+        _set_clipper_phase(task_id, "Clipper · transcribiendo con Faster-Whisper small (CPU int8)", "Trabajando", "clipper.transcription.started")
+        transcription = _run_media_command([
+            str(CLIPPER_PYTHON), str(WHISPER_HELPER), str(source), str(transcript_path),
+            "--model", "small", "--language", "auto", "--model-cache", str(WHISPER_MODEL_CACHE),
+        ], timeout=1800)
+        if transcription.returncode != 0 or not transcript_path.is_file():
+            raise RuntimeError(transcription.stderr.strip() or "Faster-Whisper no generó la transcripción.")
+        transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+        segments = transcript.get("segments", [])
+        if not segments:
+            raise ValueError("No se detectó voz. Clipper necesita voz o subtítulos suministrados para este flujo.")
+        clip_start, clip_end, moment_reason = choose_transcript_window(segments, duration)
+        _set_clipper_phase(task_id, "Clipper · seleccionando el momento por densidad de voz", "Trabajando", "clipper.segment.selected")
+        clip_files: list[str] = []
+        encoders: list[str] = []
+        source_language = str(transcript.get("language", "unknown"))
+        for target_language in target_languages:
+            _set_clipper_phase(task_id, f"Clipper · preparando subtítulos {target_language}", "Trabajando", "clipper.translation.started")
+            captions = translate_caption_segments(segments, source_language, target_language)
+            language_srt = run_dir / f"captions_{target_language}.srt"
+            write_srt(language_srt, segments, captions, clip_start, clip_end)
+            language_video = run_dir / f"clip_{target_language}.mp4"
+            _set_clipper_phase(task_id, f"Clipper · exportando vertical 9:16 ({target_language})", "Trabajando", "clipper.export.started")
+            encoder = export_vertical_clip(source, language_srt, language_video, clip_start, clip_end)
+            encoders.append(encoder)
+            clip_files.extend([str(language_video), str(language_srt)])
+        manifest = {
+            "task_id": task_id,
+            "source_file": source.name,
+            "source_language": source_language,
+            "target_languages": target_languages,
+            "selected_interval_seconds": {"start": round(clip_start, 3), "end": round(clip_end, 3)},
+            "interesting_moment": moment_reason,
+            "video_profile": {"width": 1080, "height": 1920, "aspect_ratio": "9:16"},
+            "audio_processing": "FFmpeg loudnorm I=-16 LUFS, TP=-1.5 dBTP",
+            "video_encoders": encoders,
+            "authorization": "Material local proporcionado por el usuario; comprobar derechos antes de cualquier publicación.",
+            "files": [str(transcript_path), *clip_files],
+        }
+        manifest_path = run_dir / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        files = [str(transcript_path), *clip_files, str(manifest_path)]
+        summary = f"Clipper exportó {len(target_languages)} clips. Momento {int(clip_start)}–{int(clip_end)} s."
+        finish_task_record(task_id, result=summary, files=files)
+        with state_lock:
+            if state.get("task_id") == task_id:
+                state.update(status="done", phase="Clipper · clips listos para revisión", result=summary + "\n\n" + "\n".join(clip_files), error="", script_path=str(run_dir))
+    except Exception as exc:
+        detail = str(exc)
+        finish_task_record(task_id, error=detail, files=files)
+        with state_lock:
+            if state.get("task_id") == task_id:
+                state.update(status="error", phase="Clipper · error", result="", error=detail)
 
 
 def safe_filename(title: str) -> str:
@@ -508,9 +1217,52 @@ class OfficeHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:
+        if self.path == "/api/publisher/clips":
+            try:
+                self._json({"clips": list_publisher_clips(), "directory": str(CLIP_OUTPUT_DIR)})
+            except OSError as exc:
+                self._json({"error": f"No se puede leer la biblioteca local de clips: {exc}"}, 500)
+            return
+        if self.path == "/api/publisher/queue":
+            with state_lock:
+                self._json({"queue": list(reversed(publisher_queue[-PUBLISHER_QUEUE_LIMIT:]))})
+            return
+        if self.path == "/api/media/videos":
+            try:
+                videos = list_authorized_videos()
+            except OSError as exc:
+                self._json({"error": f"No se puede leer la carpeta de vídeos autorizados: {exc}"}, 500)
+                return
+            self._json({
+                "videos": videos,
+                "directory": str(AUTHORIZED_VIDEO_DIR),
+                "tools_available": FFMPEG_BIN_DIR.joinpath("ffmpeg.exe").is_file() and CLIPPER_PYTHON.is_file() and WHISPER_HELPER.is_file(),
+            })
+            return
+        if self.path == "/api/tasks":
+            with state_lock:
+                self._json({"tasks": list(reversed(task_history))})
+            return
+        if self.path == "/api/agents":
+            with state_lock:
+                self._json({"agents": roster_payload()})
+            return
         if self.path == "/api/status":
             with state_lock:
                 snapshot = dict(state)
+                snapshot["chat_history"] = {key: list(messages) for key, messages in chat_history.items()}
+                snapshot["task_history"] = list(reversed(task_history[-100:]))
+                snapshot["agent_activity"] = [
+                    {
+                        "id": key,
+                        "name": value["name"],
+                        "status": state["status"] if state["agent_id"] == key else "idle",
+                        "task": state["task"] if state["agent_id"] == key else "",
+                        "phase": state["phase"] if state["agent_id"] == key else "",
+                    }
+                    for key, value in AGENTS.items()
+                    if key in active_agent_ids
+                ]
             self._json(snapshot)
             return
         if self.path == "/api/sources":
@@ -533,6 +1285,350 @@ class OfficeHandler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self) -> None:
+        if self.path == "/api/publisher/prepare":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 8192:
+                    raise ValueError("Solicitud vacía o demasiado grande")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida")
+                relative_clip = str(body.get("clip", "")).strip()
+                platform = str(body.get("platform", "")).strip().lower()
+                language = str(body.get("language", "es")).strip().lower()
+                if platform not in {"youtube_shorts", "tiktok"}:
+                    raise ValueError("Selecciona YouTube Shorts o TikTok.")
+                if language not in {"es", "en"}:
+                    raise ValueError("Publisher admite español (es) e inglés (en).")
+                clip = resolve_publisher_clip(relative_clip)
+            except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+                self._json({"error": str(exc) or "Selecciona un MP4 de la biblioteca de Clipper."}, 400)
+                return
+            with state_lock:
+                if "publisher" not in active_agent_ids:
+                    self._json({"error": "Activa Publisher desde el gestor de agentes."}, 409)
+                    return
+                if state["status"] == "working":
+                    self._json({"error": "La oficina ya está procesando otra tarea."}, 409)
+                    return
+                task_text = f"Publisher: preparar metadatos {platform} en {language} para {clip.name}"
+                task_id = create_task_record("publisher", task_text)
+                state.update(agent_id="publisher", selected_agent="publisher", agent=AGENTS["publisher"]["name"],
+                             status="working", task=task_text, task_id=task_id,
+                             phase="Publisher · redactando borrador local", result="", error="", sources=[], script_path="")
+            try:
+                metadata = publisher_metadata(clip, platform, language)
+                now = datetime.now(timezone.utc).isoformat()
+                item = {
+                    "id": str(uuid4()),
+                    "task_id": task_id,
+                    "clip": clip.relative_to(CLIP_OUTPUT_DIR.resolve()).as_posix(),
+                    "clip_name": clip.name,
+                    "platform": platform,
+                    "language": language,
+                    **metadata,
+                    "status": "pending_approval",
+                    "created_at": now,
+                    "approved_at": None,
+                    "publication_url": "",
+                    "metrics": None,
+                    "publication_note": "Borrador local. La subida oficial requiere credenciales OAuth y aprobación humana.",
+                }
+                with state_lock:
+                    publisher_queue.append(item)
+                    del publisher_queue[:-PUBLISHER_QUEUE_LIMIT]
+                    persist_publisher_queue()
+                    for record in reversed(task_history):
+                        if record.get("id") == task_id:
+                            record["publisher_item_id"] = item["id"]
+                            break
+                summary = f"Borrador preparado para {platform}; pendiente de aprobación humana."
+                update_task_needs_approval(task_id, summary, [str(clip)])
+                with state_lock:
+                    state.update(status="done", phase="Publisher · borrador pendiente de aprobación",
+                                 result=summary + "\n\n" + str(metadata["title"]), error="", script_path=str(clip))
+                self._json({"item": item, "notice": "Borrador en cola. Aprobarlo no publica el vídeo: aún falta configurar OAuth oficial."}, 201)
+            except (HTTPError, URLError, TimeoutError, KeyError, json.JSONDecodeError, ValueError, OSError) as exc:
+                detail = exc.read().decode("utf-8", errors="replace") if isinstance(exc, HTTPError) else str(exc)
+                finish_task_record(task_id, error=detail)
+                with state_lock:
+                    state.update(status="error", phase="Publisher · no se pudo preparar el borrador", error=detail, result="")
+                self._json({"error": f"Publisher no pudo preparar el borrador: {detail}"}, 502)
+            return
+        if self.path == "/api/publisher/decision":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 4096:
+                    raise ValueError("Solicitud vacía o demasiado grande")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida")
+                item_id = str(body.get("item_id", "")).strip()
+                decision = str(body.get("decision", "")).strip().lower()
+                if not item_id or decision not in {"approve", "reject"}:
+                    raise ValueError("Indica una aprobación o un rechazo válido.")
+            except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
+                self._json({"error": "Solicitud no válida para la revisión humana."}, 400)
+                return
+            with state_lock:
+                item = next((entry for entry in publisher_queue if entry.get("id") == item_id), None)
+                if item is None:
+                    self._json({"error": "No se encuentra ese borrador."}, 404)
+                    return
+                if item.get("status") != "pending_approval":
+                    self._json({"error": "Este borrador ya se revisó."}, 409)
+                    return
+                now = datetime.now(timezone.utc).isoformat()
+                item["status"] = "approved_for_manual_publish" if decision == "approve" else "rejected"
+                item["approved_at"] = now if decision == "approve" else None
+                item["reviewed_at"] = now
+                item["reviewed_by"] = "user"
+                item["publication_note"] = (
+                    "Aprobado por el usuario; no se ha subido. Configura OAuth oficial y publica manualmente."
+                    if decision == "approve" else "Rechazado por el usuario; no se publicará."
+                )
+                task_id = str(item.get("task_id", ""))
+                for record in reversed(task_history):
+                    if record.get("id") == task_id:
+                        record["state"] = "Completado" if decision == "approve" else "Rechazado"
+                        record["messages"].append({
+                            "type": "publisher.approved_for_manual_publish" if decision == "approve" else "publisher.rejected",
+                            "at": now, "agent_id": "publisher",
+                        })
+                        break
+                persist_publisher_queue()
+                persist_task_history()
+                response_item = dict(item)
+            self._json({"item": response_item, "notice": response_item["publication_note"]})
+            return
+        if self.path == "/api/clipper/process":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 4096:
+                    raise ValueError("Solicitud vacía o demasiado grande")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida")
+                filename = str(body.get("filename", "")).strip()
+                languages = body.get("languages", ["es", "en"])
+                if not isinstance(languages, list) or not languages or len(languages) > 2:
+                    raise ValueError("Elige uno o dos idiomas de subtítulos.")
+                target_languages = list(dict.fromkeys(str(item).lower() for item in languages))
+                if any(language not in {"es", "en"} for language in target_languages):
+                    raise ValueError("En esta fase Clipper admite subtítulos es y en.")
+                if not filename or Path(filename).name != filename or Path(filename).suffix.lower() not in VIDEO_EXTENSIONS:
+                    raise ValueError("Selecciona un vídeo local de la carpeta autorizada.")
+            except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
+                self._json({"error": "Solicitud no válida. Elige un archivo local y los idiomas es/en."}, 400)
+                return
+            if not (FFMPEG_BIN_DIR / "ffmpeg.exe").is_file() or not CLIPPER_PYTHON.is_file() or not WHISPER_HELPER.is_file():
+                self._json({"error": "Faltan herramientas de Clipper. Ejecuta scripts/install-media-tools.ps1 y reinicia Pixel Agents."}, 503)
+                return
+            try:
+                root = AUTHORIZED_VIDEO_DIR.resolve()
+                source = (AUTHORIZED_VIDEO_DIR / filename).resolve(strict=True)
+                if source.parent != root or not source.is_file():
+                    raise ValueError("El vídeo debe estar directamente dentro de la carpeta autorizada.")
+                if source.stat().st_size > MAX_VIDEO_SIZE_BYTES:
+                    raise ValueError("El archivo supera el límite local de 1,5 GB.")
+            except (OSError, ValueError) as exc:
+                self._json({"error": str(exc) or "No se encuentra el archivo local."}, 400)
+                return
+            with state_lock:
+                if "presenter" not in active_agent_ids:
+                    self._json({"error": "Activa a Luz para asignarle el primer perfil de Clipper."}, 409)
+                    return
+                if state["status"] == "working":
+                    self._json({"error": "La oficina ya está procesando otra tarea."}, 409)
+                    return
+                task_text = f"Clipper: transcribir y producir {filename} en {', '.join(target_languages)}"
+                task_id = create_task_record("presenter", task_text, "Clipper · perfil Luz")
+                state.update(agent_id="presenter", selected_agent="presenter", agent=AGENTS["presenter"]["name"],
+                             status="working", task=task_text, task_id=task_id, phase="Clipper · preparando vídeo local",
+                             result="", error="", sources=[], script_path="")
+            Thread(target=run_clipper_task, args=(task_id, source, target_languages), daemon=True).start()
+            self._json({"accepted": True, "task_id": task_id}, 202)
+            return
+        if self.path == "/api/scout/search":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 4096:
+                    raise ValueError("Solicitud vacía o demasiado grande")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida")
+                topic = str(body.get("topic", "")).strip()[:120]
+                limit = min(12, max(1, int(body.get("limit", 8))))
+                if len(topic) < 2:
+                    raise ValueError("Escribe una temática de al menos dos caracteres.")
+            except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
+                self._json({"error": "Solicitud no válida. Indica una temática y un límite entre 1 y 12."}, 400)
+                return
+            with state_lock:
+                if "news" not in active_agent_ids:
+                    self._json({"error": "Activa a Nia desde el gestor de agentes para usar Scout."}, 409)
+                    return
+                if state["status"] == "working":
+                    self._json({"error": "La oficina ya está procesando otra tarea."}, 409)
+                    return
+                task_text = f"Scout: buscar vídeos con licencia abierta sobre {topic}"
+                task_id = create_task_record("news", task_text)
+                for task_record in reversed(task_history):
+                    if task_record.get("id") == task_id:
+                        task_record["state"] = "Investigando"
+                        task_record["messages"][0]["type"] = "scout.search.started"
+                        persist_task_history()
+                        break
+                state.update(agent_id="news", selected_agent="news", agent=AGENTS["news"]["name"],
+                             status="working", task=task_text, task_id=task_id,
+                             phase="Scout · consultando Wikimedia Commons", result="", error="",
+                             sources=[], scout_topic=topic, scout_results=[], script_path="")
+            try:
+                candidates = scout_wikimedia_videos(topic, limit)
+            except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+                detail = exc.read().decode("utf-8", errors="replace") if isinstance(exc, HTTPError) else str(exc)
+                finish_task_record(task_id, error=detail)
+                with state_lock:
+                    state.update(status="error", phase="Scout · error de fuente", error=detail, result="")
+                self._json({"error": f"Wikimedia Commons no respondió: {detail}"}, 502)
+                return
+            task_result = json.dumps({"topic": topic, "candidates": candidates}, ensure_ascii=False)
+            finish_task_record(task_id, result=task_result)
+            with state_lock:
+                state.update(status="done", phase="Scout · resultados listos", result=f"Scout encontró {len(candidates)} candidatos sobre {topic}.",
+                             sources=[{"source": item["source"], "title": item["title"], "url": item["url"]} for item in candidates],
+                             scout_topic=topic, scout_results=candidates)
+            self._json({
+                "source": "Wikimedia Commons Action API",
+                "topic": topic,
+                "candidates": candidates,
+                "count": len(candidates),
+                "notice": "Solo se consultaron metadatos. No se descargó ningún archivo; licencia y momento deben revisarse antes de producir un clip.",
+            })
+            return
+        if self.path == "/api/agents":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 8192:
+                    raise ValueError("Solicitud no válida")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida")
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                self._json({"error": "Solicitud no válida"}, 400)
+                return
+            if isinstance(body.get("active"), bool):
+                agent_id = str(body.get("agent", "")).strip().lower()
+                active = body["active"]
+                if agent_id not in AGENTS:
+                    self._json({"error": "Agente desconocido."}, 400)
+                    return
+                with state_lock:
+                    if not active and agent_id in active_agent_ids:
+                        if len(active_agent_ids) <= 1:
+                            self._json({"error": "Debe quedar al menos un agente activo."}, 409)
+                            return
+                        if state["status"] == "working":
+                            self._json({"error": "Espera a que termine la tarea actual antes de retirar un agente."}, 409)
+                            return
+                        active_agent_ids.remove(agent_id)
+                        if state["selected_agent"] == agent_id:
+                            state["selected_agent"] = next(key for key in AGENTS if key in active_agent_ids)
+                    elif active and agent_id not in active_agent_ids:
+                        if len(active_agent_ids) >= MAX_ACTIVE_AGENTS:
+                            self._json({"error": "No hay puestos libres. Retira un agente antes de añadir otro."}, 409)
+                            return
+                        active_agent_ids.add(agent_id)
+                    persist_agent_roster()
+                    self._json({"agents": roster_payload()})
+                return
+            if body.get("delete") is True:
+                agent_id = str(body.get("agent", "")).strip().lower()
+                if agent_id not in AGENTS or AGENTS[agent_id].get("custom") is not True:
+                    self._json({"error": "Solo se pueden eliminar perfiles personalizados."}, 400)
+                    return
+                with state_lock:
+                    if agent_id in active_agent_ids:
+                        self._json({"error": "Retira el agente antes de eliminar su perfil."}, 409)
+                        return
+                    AGENTS.pop(agent_id, None)
+                    chat_history.pop(agent_id, None)
+                    persist_chat_history()
+                    if state["selected_agent"] == agent_id:
+                        state["selected_agent"] = next(key for key in AGENTS if key in active_agent_ids)
+                    persist_agent_roster()
+                    self._json({"agents": roster_payload(), "deleted": agent_id})
+                return
+            name = str(body.get("name", "")).strip()
+            role = str(body.get("role", "")).strip()
+            instructions = str(body.get("instructions", "")).strip()
+            if not (2 <= len(name) <= 40 and 2 <= len(role) <= 64 and 20 <= len(instructions) <= 1000):
+                self._json({"error": "Indica nombre (2–40), especialidad (2–64) e instrucciones (20–1000 caracteres)."}, 400)
+                return
+            with state_lock:
+                if any(details["name"].casefold() == name.casefold() for details in AGENTS.values()):
+                    self._json({"error": "Ya existe un agente con ese nombre."}, 409)
+                    return
+                if len(active_agent_ids) >= MAX_ACTIVE_AGENTS:
+                    self._json({"error": "No hay puestos libres. Retira un agente antes de crear otro."}, 409)
+                    return
+                agent_id = "custom_" + uuid4().hex[:12]
+                system = (
+                    f"Eres {name}, agente especializado en {role}. {instructions} "
+                    "Responde en español, no inventes información y explica cuando falten datos."
+                )
+                AGENTS[agent_id] = {"name": name, "role": role, "system": system, "custom": True}
+                active_agent_ids.add(agent_id)
+                chat_history[agent_id] = []
+                if state["status"] != "working":
+                    state["selected_agent"] = agent_id
+                persist_agent_roster()
+                self._json({"agents": roster_payload(), "created": agent_id}, 201)
+            return
+        if self.path == "/api/chat":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 65536:
+                    raise ValueError("Solicitud vacía o demasiado grande")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida")
+                message = str(body.get("message", "")).strip()[:2000]
+                agent_id = str(body.get("agent", "bitcoin")).strip().lower()
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                self._json({"error": "Solicitud no válida"}, 400)
+                return
+            if not message:
+                self._json({"error": "Escribe un mensaje para el agente."}, 400)
+                return
+            if agent_id not in AGENTS:
+                self._json({"error": "Agente desconocido."}, 400)
+                return
+            with state_lock:
+                if agent_id not in active_agent_ids:
+                    self._json({"error": "Activa este agente desde el gestor de agentes."}, 409)
+                    return
+                if state["status"] == "working":
+                    self._json({"error": "La oficina ya está procesando otra tarea."}, 409)
+                    return
+                chat_history.setdefault(agent_id, []).append({"role": "user", "content": message})
+                chat_history[agent_id] = chat_history[agent_id][-CHAT_MAX_MESSAGES:]
+                persist_chat_history()
+                state.update(
+                    agent_id=agent_id,
+                    selected_agent=agent_id,
+                    agent=AGENTS[agent_id]["name"],
+                    status="working",
+                    task=message,
+                    result="",
+                    error="",
+                    phase="Respondiendo en el chat",
+                    sources=[],
+                    script_path="",
+                )
+            Thread(target=run_chat, args=(agent_id, message), daemon=True).start()
+            self._json({"accepted": True}, 202)
+            return
         if self.path in ("/api/code/propose", "/api/code/apply"):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -545,6 +1641,9 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 self._json({"error": "Solicitud no válida"}, 400)
                 return
             if self.path == "/api/code/propose":
+                if "programmer" not in active_agent_ids:
+                    self._json({"error": "Activa al agente Programador desde el gestor de agentes."}, 409)
+                    return
                 task = str(body.get("task", "")).strip()[:1200]
                 relative_path = str(body.get("file", "")).strip()
                 if not task or not relative_path:
@@ -556,6 +1655,9 @@ class OfficeHandler(BaseHTTPRequestHandler):
                     self._json({"error": str(exc)}, 400)
                     return
                 with state_lock:
+                    if "programmer" not in active_agent_ids:
+                        self._json({"error": "Activa al agente Programador desde el gestor de agentes."}, 409)
+                        return
                     if state["status"] == "working":
                         self._json({"error": "El agente ya está trabajando"}, 409)
                         return
@@ -586,6 +1688,9 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 self._json({"error": "Solicitud no válida"}, 400)
                 return
             with state_lock:
+                if not {"news", "presenter"}.issubset(active_agent_ids):
+                    self._json({"error": "Activa Noticias y Presentador para usar el flujo de investigación."}, 409)
+                    return
                 if state["status"] == "working":
                     self._json({"error": "El agente ya está trabajando"}, 409)
                     return
@@ -607,6 +1712,9 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 self._json({"error": "Agente desconocido"}, 400)
                 return
             with state_lock:
+                if agent_id not in active_agent_ids:
+                    self._json({"error": "Activa este agente desde el gestor de agentes."}, 409)
+                    return
                 state["selected_agent"] = agent_id
             self._json({"selected_agent": agent_id})
             return
@@ -633,9 +1741,13 @@ class OfficeHandler(BaseHTTPRequestHandler):
             self._json({"error": "Usa la propuesta de código revisable del agente Programador."}, 400)
             return
         with state_lock:
+            if agent_id not in active_agent_ids:
+                self._json({"error": "Activa este agente desde el gestor de agentes."}, 409)
+                return
             if state["status"] == "working":
                 self._json({"error": "El agente ya está trabajando"}, 409)
                 return
+            task_id = create_task_record(agent_id, task)
             state.update(
                 agent_id=agent_id,
                 selected_agent=agent_id,
@@ -647,9 +1759,10 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 phase="Procesando tarea local",
                 sources=[],
                 script_path="",
+                task_id=task_id,
             )
-        Thread(target=run_agent, args=(agent_id, task), daemon=True).start()
-        self._json({"accepted": True}, 202)
+        Thread(target=run_agent, args=(agent_id, task, task_id), daemon=True).start()
+        self._json({"accepted": True, "task_id": task_id}, 202)
 
     def log_message(self, fmt: str, *args: object) -> None:
         print(f"[{self.log_date_time_string()}] {fmt % args}")
@@ -657,5 +1770,5 @@ class OfficeHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print(f"Oficina local: http://{HOST}:{PORT}")
-    print(f"{len(AGENTS)} agentes locales conectados a Ollama ({MODEL})")
+    print(f"{len(active_agent_ids)} agentes locales conectados a Ollama ({MODEL})")
     ThreadingHTTPServer((HOST, PORT), OfficeHandler).serve_forever()
