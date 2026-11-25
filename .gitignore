@@ -1,0 +1,19 @@
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Godot caches, editor settings and local tools/templates
+godot_office/.godot/
+godot_office/.user/
+godot_office/tools/
+
+# Exported applications and generated content
+release/
+outputs/scripts/
+outputs/code-backups/
+
+# Local credentials and logs
+.env
+.env.*
+!.env.example
+*.log

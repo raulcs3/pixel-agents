@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pixel Agents · Crypto Office</title>
+  <style>
+    :root { color-scheme:dark; --ink:#e7e6d6; --muted:#a8acaa; --line:#454a54; --panel:#23262e; --wood:#9b6138; --wood-dark:#684128; --gold:#edc96b; --green:#8bd17c; --blue:#4a7793; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 65% 7%,#293449 0,#171820 45%,#100f14 100%); color:var(--ink); font:14px/1.4 "Segoe UI",sans-serif; }
+    button,input { font:inherit; }
+    .app { width:min(1160px,calc(100% - 28px)); margin:22px auto 34px; }
+    .topbar { height:42px; display:flex; align-items:center; justify-content:space-between; padding:0 13px; background:#20232b; border:1px solid #3c404a; border-bottom:2px solid #101216; color:#d8d9d7; }
+    .brand { display:flex; align-items:center; gap:10px; font-size:12px; font-weight:700; letter-spacing:.1em; }
+    .brand-mark { width:16px;height:16px;background:#77a87f;box-shadow:4px 0 #77a87f,-4px 0 #77a87f,0 4px #77a87f,0 -4px #77a87f; transform:scale(.55); }
+    .connection { display:flex;align-items:center;gap:7px;color:#b9c1ba;font-size:12px; }
+    .live-dot { width:8px;height:8px;border-radius:50%;background:#78847a; }
+    .live-dot.ready { background:var(--green);box-shadow:0 0 8px #8bd17c88; }
+    .live-dot.working { background:var(--gold);box-shadow:0 0 8px #edc96b88; }
+    .viewport { position:relative; overflow:auto; border:1px solid #4a4d53; border-top:0; background:#252936; }
+    .floorplan { position:relative; display:grid; grid-template-columns:2fr 1fr; grid-template-rows:1fr 1.1fr; height:640px; min-width:760px; overflow:hidden; transform-origin:top left; image-rendering:pixelated; }
+    .workroom { position:relative; grid-row:1 / 3; overflow:hidden; background-color:#46352f; background-image:linear-gradient(90deg,#ffffff09 1px,transparent 1px),linear-gradient(#ffffff0a 1px,transparent 1px),linear-gradient(90deg,transparent 0 49%,#211e22 49% 51%,transparent 51%),linear-gradient(transparent 0 49%,#211e22 49% 51%,transparent 51%); background-size:32px 32px,32px 32px,64px 64px,64px 64px; }
+    .workroom:after { content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,transparent 0 calc(100% - 6px),#17191f calc(100% - 6px)),linear-gradient(180deg,#00000015,#00000000 17%,#0000001c);mask-image:linear-gradient(180deg,#000 0 43%,transparent 43% 58%,#000 58%); }
+    .window-wall { position:absolute;z-index:0;left:3%;top:3%;width:94%;height:116px;display:flex;gap:6px;padding:5px;background:#17191d;border:4px solid #211c1d;box-shadow:0 8px 0 #291e1d,0 13px 0 #754d35; }
+    .window-pane { position:relative;flex:1;overflow:hidden;border-left:4px solid #b89a76;border-right:4px solid #30272a;background:linear-gradient(180deg,#10284a 0%,#2a5478 45%,#ca8460 78%,#302a35 100%); }
+    .window-pane:before { content:"";position:absolute;inset:24px 0 0;background:linear-gradient(0deg,#111923 0 42%,transparent 43%),linear-gradient(90deg,transparent 0 7%,#101826 7% 16%,transparent 16% 20%,#111a28 20% 34%,transparent 34% 39%,#101a28 39% 52%,transparent 52% 58%,#111724 58% 71%,transparent 71% 77%,#101826 77% 88%,transparent 88%); }
+    .window-pane:after { content:"";position:absolute;left:18%;bottom:15px;width:4px;height:4px;background:#ffe4a5;box-shadow:25px -9px #f8d58c,55px -2px #ffe9b6,93px -14px #f8d58c,128px -4px #ffe9b6; }
+    .bookcase { position:absolute;z-index:1;left:2%;top:38%;width:44px;height:146px;border:4px solid #8e6746;background:repeating-linear-gradient(180deg,#573829 0 7px,#bd8a58 7px 10px,#314758 10px 19px,#75432f 19px 27px,#c2945d 27px 31px);box-shadow:4px 5px #211b1e,inset 0 0 0 3px #3c2a26; }
+    .shelves { position:absolute;z-index:1;top:8px;left:5%;right:5%;height:51px;display:flex;gap:9px; }
+    .shelf { position:relative;flex:1;border:4px solid #c7985b;border-bottom:7px solid #633e2b;background:repeating-linear-gradient(90deg,#78432b 0 7px,#d0a46b 7px 10px,#406057 10px 16px,#bc7650 16px 21px,#3d5264 21px 28px);box-shadow:0 3px 0 #512f26,inset 0 -14px #452f28; }
+    .shelf:after { content:"";position:absolute;left:0;right:0;top:50%;height:4px;background:#c28b52;box-shadow:0 2px #613d2b; }
+    .station-grid { position:absolute;z-index:2;inset:126px 6% 58px;display:grid;grid-template-columns:repeat(3,minmax(115px,1fr));grid-template-rows:repeat(2,minmax(0,1fr));column-gap:14px;row-gap:8px; }
+    .station { min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;position:relative;padding:2px 3px 6px; }
+    .agent-name { max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;margin-bottom:5px;background:#27252aeb;border:1px solid #564940;color:#f3dfbb;font-size:10px;letter-spacing:.03em; }
+    .agent-state { color:#9ba7a1;margin-left:4px; }
+    .agent-state.ready { color:#a4e18a; }
+    .agent-state.working { color:#f4d675; }
+    .desk { position:relative;width:min(112px,95%);height:43px;flex:none;background:#704123;border:3px solid #412c25;box-shadow:inset 0 0 0 3px #ae7441,0 5px 0 #4c3429; }
+    .desk:before { content:"";position:absolute;left:8px;right:8px;top:4px;height:23px;background:#a97542;border:2px solid #583827; }
+    .chair { position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:30px;height:23px;background:#35424b;border:3px solid #202a32;box-shadow:inset 0 0 0 3px #72828a,0 3px #15191e; }
+    .chair:after { content:"";position:absolute;left:9px;bottom:-8px;width:6px;height:6px;background:#8e9694;box-shadow:-8px 5px #656e75,8px 5px #656e75; }
+    .monitor { position:absolute;z-index:1;left:50%;top:7px;transform:translateX(-50%);width:25px;height:17px;border:3px solid #293840;background:#79d5ef;box-shadow:0 0 11px #66d8ffcc,0 0 22px #39aeda66,inset 0 0 0 2px #d3f7ff; }
+    .monitor:after { content:"";position:absolute;left:8px;bottom:-6px;width:4px;height:4px;background:#d2c199;box-shadow:0 3px #583827; }
+    .mug { position:absolute;z-index:2;right:13px;top:11px;width:8px;height:8px;background:#e1d6b8;border:2px solid #54423a; }
+    .keyboard { position:absolute;z-index:2;left:17px;top:27px;width:28px;height:5px;background:#333844;border:1px solid #d1a66e;box-shadow:inset 0 1px #8c9194; }
+    .avatar { position:relative;z-index:2;width:22px;height:27px;margin-top:3px;--skin:#bf835b;--hair:#53352d;--shirt:#648f82; }
+    .avatar:before { content:"";position:absolute;top:0;left:4px;width:14px;height:11px;background:var(--skin);box-shadow:0 -4px 0 -1px var(--hair),-3px 2px var(--hair),3px 2px var(--hair),0 4px #392d2b; }
+    .avatar:after { content:"";position:absolute;left:2px;top:13px;width:18px;height:11px;background:var(--shirt);box-shadow:0 9px 0 -3px #31343c,-5px 2px 0 -2px var(--skin),5px 2px 0 -2px var(--skin); }
+    .avatar.alt { --skin:#e1bb91;--hair:#d6c28b;--shirt:#6487a6; }
+    .avatar.news { --skin:#b8795e;--hair:#332d34;--shirt:#b36d66; }
+    .avatar.opps { --skin:#e1c08c;--hair:#554237;--shirt:#9a8658; }
+    .avatar.host { --skin:#c9896a;--hair:#d39b62;--shirt:#745c9d; }
+    .station.is-working .avatar { animation:typing .28s steps(2,end) infinite alternate; }
+    .station.is-working .monitor { background:#dfc166;box-shadow:0 0 8px #efc75a88,inset 0 0 0 2px #f5e6ad; }
+    .station.is-working .agent-name { border-color:#d0ad55;color:#fff0b8; }
+    .station.is-idle .monitor { background:#687078;filter:saturate(.5); }
+    .walk-layer { position:absolute;inset:0;z-index:4;pointer-events:none; }
+    .pixel-agent { position:absolute;width:28px;height:42px;left:8%;top:24%;transform:translate(-50%,-50%);image-rendering:pixelated;transition:left 2.4s linear,top 2.4s linear;--skin:#c98461;--hair:#28242a;--shirt:#317e9a;--pants:#354253;--trim:#e4c95e; }
+    .pixel-agent .face { position:absolute;left:6px;top:7px;width:16px;height:13px;background:var(--skin);box-shadow:0 -4px 0 -1px var(--hair),-3px 1px var(--hair),3px 1px var(--hair); }
+    .pixel-agent .hair { position:absolute;z-index:2;left:5px;top:2px;width:18px;height:8px;background:var(--hair);box-shadow:-3px 5px 0 -1px var(--hair),3px 5px 0 -1px var(--hair); }
+    .pixel-agent .eyes { position:absolute;left:3px;top:5px;width:3px;height:3px;background:#28262a;box-shadow:7px 0 #28262a; }
+    .pixel-agent .glasses { display:none;position:absolute;z-index:3;left:5px;top:11px;width:8px;height:5px;border:1px solid #272c33;box-shadow:8px 0 0 -1px #000,8px 0 0 0 #272c33,5px 2px 0 -1px #272c33; }
+    .pixel-agent .beard { display:none;position:absolute;z-index:2;left:7px;top:17px;width:13px;height:4px;background:var(--hair);box-shadow:-2px -2px 0 -1px var(--hair),2px -2px 0 -1px var(--hair); }
+    .pixel-agent .headset { display:none;position:absolute;z-index:4;left:3px;top:4px;width:22px;height:17px;border:2px solid var(--trim);border-bottom:0; }
+    .pixel-agent .shirt { position:absolute;left:4px;top:22px;width:20px;height:12px;background:var(--shirt);box-shadow:-4px 2px 0 -1px var(--shirt),4px 2px 0 -1px var(--shirt),0 1px 0 2px #36323a; }
+    .pixel-agent .shirt:after { content:"";position:absolute;left:8px;top:0;width:4px;height:8px;background:var(--trim); }
+    .pixel-agent .legs { position:absolute;left:7px;top:35px;width:5px;height:6px;background:var(--pants);box-shadow:9px 0 var(--pants),-2px 5px 0 0 #292c32,9px 5px 0 0 #292c32; }
+    .pixel-agent.faces-left .face { transform:scaleX(-1); }
+    .pixel-agent.going-to-desk .shirt { animation:step .22s steps(2,end) infinite alternate; }
+    .pixel-agent.alt { --skin:#f0c7a0;--hair:#ddbd75;--shirt:#548b64;--pants:#435c72;--trim:#d7e5cb; }
+    .pixel-agent.alt .hair { left:3px;width:19px;height:6px;box-shadow:3px 4px 0 -1px var(--hair),-3px 7px 0 -1px var(--hair); }
+    .pixel-agent.alt .hair:after { content:"";position:absolute;right:-2px;top:5px;width:5px;height:15px;background:var(--hair); }
+    .pixel-agent.news { --skin:#a86d54;--hair:#30252d;--shirt:#b96560;--pants:#46394d;--trim:#e8d6b7; }
+    .pixel-agent.news .hair { left:2px;width:22px;height:8px;box-shadow:0 3px #30252d,-2px 8px #30252d,2px 8px #30252d; }
+    .pixel-agent.news .glasses,.pixel-agent.bitcoin .glasses { display:block; }
+    .pixel-agent.news .beard { display:block; }
+    .pixel-agent.opps { --skin:#e4b181;--hair:#a64f35;--shirt:#8972ac;--pants:#424459;--trim:#e1c65e; }
+    .pixel-agent.opps .hair { left:3px;top:1px;width:7px;height:7px;box-shadow:8px -2px var(--hair),14px 1px var(--hair),-2px 6px var(--hair),7px 5px var(--hair),15px 7px var(--hair); }
+    .pixel-agent.host { --skin:#cc8b70;--hair:#53382c;--shirt:#d3a947;--pants:#394b55;--trim:#cde1dd; }
+    .pixel-agent.host .hair { left:4px;width:19px;height:6px;box-shadow:3px 4px 0 -1px var(--hair),-2px 2px 0 -1px var(--hair); }
+    .pixel-agent.host .headset { display:block; }
+    .pixel-agent.walking .shirt { animation:step .22s steps(2,end) infinite alternate; }
+    .pixel-agent.working .shirt { animation:type .3s steps(2,end) infinite alternate; }
+    .pixel-agent.working .headset { animation:type .3s steps(2,end) infinite alternate; }
+    @keyframes step { to { transform:translateY(-2px); } }
+    @keyframes type { to { transform:translateY(1px); } }
+    .kitchen { position:relative;overflow:hidden;background-color:#57504d;background-image:linear-gradient(90deg,#ffffff0b 1px,transparent 1px),linear-gradient(#ffffff0b 1px,transparent 1px);background-size:35px 35px; }
+    .counter { position:absolute;left:8%;right:8%;top:22px;height:37px;background:#f0ece0;border:4px solid #aaa89e;box-shadow:inset 0 -6px #c8c4b9,0 4px #8e8b83; }
+    .coffee { position:absolute;left:17%;top:28px;width:29px;height:28px;background:#e7e4db;border:4px solid #737983;box-shadow:inset 0 0 0 4px #bac2c4; }
+    .kettle { position:absolute;left:45%;top:34px;width:15px;height:19px;background:#f0efe8;border:3px solid #8e9291;box-shadow:0 -5px 0 -1px #bbc2c6; }
+    .clock { position:absolute;right:28%;top:18px;width:21px;height:21px;border-radius:50%;background:#ece9df;border:4px solid #555c60;box-shadow:inset 0 0 0 2px #b8b8aa; }
+    .kitchen-label,.lounge-label { position:absolute;left:12px;bottom:9px;padding:3px 6px;background:#282b31b8;color:#e4e2d3;font-size:9px;letter-spacing:.12em; }
+    .lounge { position:relative;overflow:hidden;background-color:#24394b;background-image:linear-gradient(90deg,#ffffff0b 1px,transparent 1px),linear-gradient(#ffffff0b 1px,transparent 1px);background-size:32px 32px; }
+    .rug { position:absolute;inset:19% 14%;border:3px solid #273f55;background:#526f84; }
+    .couch { position:absolute;right:10%;top:34%;width:51px;height:95px;background:#bd737d;border:5px solid #693d55;box-shadow:inset 0 0 0 4px #d38d91; }
+    .coffee-table { position:absolute;left:34%;top:42%;width:62px;height:45px;background:#b48457;border:5px solid #594333;box-shadow:inset 0 0 0 3px #d0aa77; }
+    .picture { position:absolute;left:34%;top:12%;width:80px;height:37px;border:5px solid #c69b63;background:linear-gradient(#8dc3d4 0 55%,#709666 56%);box-shadow:0 3px #523f38; }
+    .plant { position:absolute;width:30px;height:35px;z-index:3;background:transparent;clip-path:none;filter:drop-shadow(3px 0 #17231e); }
+    .plant:before { content:"";position:absolute;left:4px;top:0;width:23px;height:23px;background:linear-gradient(90deg,#3d7b55,#6cb978 50%,#316448);clip-path:polygon(40% 100%,37% 49%,0 25%,34% 43%,42% 0,55% 40%,100% 13%,64% 57%,61% 100%); }
+    .plant:after { content:"";position:absolute;left:9px;bottom:0;width:13px;height:10px;background:#c5a579;border:2px solid #59483f;box-shadow:inset 0 2px #e0c39b; }
+    .p1 { left:3%;bottom:16%; }.p2 { right:4%;bottom:7%; }.p3 { left:7%;top:12%; }.p4 { right:11%;top:18%; }
+    .room-tag { position:absolute;z-index:3;top:9px;right:12px;color:#e8d3b4;background:#3c3029b8;padding:3px 7px;font-size:9px;letter-spacing:.12em; }
+    .bottom-nav { position:relative;z-index:5;left:10px;bottom:auto;margin:8px 0 0;display:flex;width:max-content;background:#252833ed;border:1px solid #575b64;box-shadow:2px 2px #171920; }
+    .bottom-nav button { background:transparent;color:#c3c5c2;border:0;border-right:1px solid #454954;padding:7px 13px;font-size:11px;cursor:pointer; }
+    .bottom-nav button:last-child { border-right:0; }
+    .bottom-nav button.active { background:#416c68;color:#f4f2df;box-shadow:inset 0 -2px #8bd17c; }
+    .zoom { position:absolute;z-index:6;left:10px;top:10px;display:grid;gap:3px; }
+    .zoom button { width:28px;height:28px;background:#262a34ed;color:#f1eee2;border:1px solid #646872;font-size:18px;line-height:1;cursor:pointer;box-shadow:2px 2px #171920; }
+    .details { display:grid;grid-template-columns:minmax(270px,.8fr) minmax(300px,1.2fr);gap:12px;margin-top:12px; }
+    .card { min-width:0;background:var(--panel);border:1px solid #3d424d;padding:13px 15px; }
+    .card h2 { margin:0 0 9px;font-size:13px;font-weight:600;letter-spacing:.04em; }
+    .status-line { display:flex;align-items:center;gap:8px;color:#c3c8c2;font-size:12px; }
+    .status-line .live-dot { flex:none; }
+    .task-text { min-height:32px;margin:9px 0 0;color:#dedccc;font-size:12px;overflow-wrap:anywhere; }
+    .task-form { display:flex;gap:7px; }
+    .task-form input { min-width:0;flex:1;padding:8px 9px;color:var(--ink);background:#171a20;border:1px solid #4b5059;border-radius:2px;font-size:12px; }
+    .task-form button { padding:8px 12px;background:#709a75;color:#101b15;border:1px solid #a0be87;font-size:12px;font-weight:600;cursor:pointer; }
+    .task-form button:disabled { opacity:.55;cursor:wait; }
+    .answer { min-height:34px;margin:9px 0 0;color:#e8e6d6;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere; }
+    .microcopy { color:var(--muted);font-size:10px;margin:7px 0 0; }
+    .tab-info { margin:0;color:#d8d8cc;font-size:12px; }
+    .hidden { display:none !important; }
+    .walk-layer { position:absolute;inset:0;z-index:6;pointer-events:none; }
+    .pixel-agent { appearance:none;position:absolute;z-index:1;width:32px;height:46px;left:8%;top:24%;transform:translate(-50%,-50%);padding:0;border:0;background:transparent;image-rendering:pixelated;transition:left 2.4s linear,top 2.4s linear;--skin:#c98461;--hair:#28242a;--shirt:#317e9a;--pants:#354253;--trim:#e4c95e;pointer-events:auto;cursor:pointer; }
+    .pixel-agent .face { position:absolute;left:7px;top:8px;width:18px;height:15px;background:var(--skin);box-shadow:0 -4px 0 -1px var(--hair),-3px 1px var(--hair),3px 1px var(--hair); }
+    .pixel-agent .hair { position:absolute;z-index:2;left:6px;top:2px;width:20px;height:9px;background:var(--hair);box-shadow:-3px 5px 0 -1px var(--hair),3px 5px 0 -1px var(--hair); }
+    .pixel-agent .eyes { position:absolute;left:4px;top:6px;width:3px;height:3px;background:#242127;box-shadow:8px 0 #242127; }
+    .pixel-agent .glasses { display:none;position:absolute;z-index:3;left:6px;top:13px;width:9px;height:6px;border:1px solid #222a35;box-shadow:9px 0 0 -1px #000,9px 0 0 0 #222a35,5px 2px 0 -1px #222a35; }
+    .pixel-agent .beard { display:none;position:absolute;z-index:2;left:8px;top:19px;width:15px;height:4px;background:var(--hair);box-shadow:-2px -2px 0 -1px var(--hair),2px -2px 0 -1px var(--hair); }
+    .pixel-agent .headset { display:none;position:absolute;z-index:4;left:4px;top:4px;width:24px;height:20px;border:2px solid var(--trim);border-bottom:0; }
+    .pixel-agent .shirt { position:absolute;left:4px;top:25px;width:24px;height:13px;background:var(--shirt);box-shadow:-4px 2px 0 -1px var(--shirt),4px 2px 0 -1px var(--shirt),0 1px 0 2px #302b31; }
+    .pixel-agent .shirt:after { content:"";position:absolute;left:10px;top:0;width:4px;height:9px;background:var(--trim); }
+    .pixel-agent .legs { position:absolute;left:8px;top:39px;width:5px;height:6px;background:var(--pants);box-shadow:11px 0 var(--pants),-2px 5px 0 0 #292c32,11px 5px 0 0 #292c32; }
+    .pixel-agent .name-tag { position:absolute;left:50%;bottom:calc(100% + 1px);transform:translateX(-50%);padding:2px 5px;white-space:nowrap;background:#171923e8;border:1px solid #62554c;color:#eee3cd;font-size:9px;letter-spacing:.03em;box-shadow:2px 2px #111217; }
+    .pixel-agent .activity-tag { position:absolute;left:50%;top:calc(100% + 2px);transform:translateX(-50%);padding:1px 4px;white-space:nowrap;background:#20232bdc;color:#b8c6ce;font-size:8px; }
+    .pixel-agent .selection-ring { position:absolute;left:-5px;right:-5px;top:-3px;bottom:-5px;border:1px solid #efcf74;box-shadow:0 0 9px #e8b74a66;opacity:0;pointer-events:none; }
+    .pixel-agent.selected .selection-ring,.pixel-agent:focus-visible .selection-ring { opacity:1; }
+    .pixel-agent.bitcoin { --skin:#c98461;--hair:#24252c;--shirt:#287b9d;--pants:#354253;--trim:#e4c95e; }
+    .pixel-agent.bitcoin .glasses { display:block; }
+    .pixel-agent.alt { --skin:#f0c7a0;--hair:#ddbd75;--shirt:#548b64;--pants:#435c72;--trim:#d7e5cb; }
+    .pixel-agent.alt .hair { left:3px;width:22px;height:7px;box-shadow:3px 4px 0 -1px var(--hair),-3px 7px 0 -1px var(--hair); }
+    .pixel-agent.alt .hair:after { content:"";position:absolute;right:-2px;top:5px;width:5px;height:19px;background:var(--hair); }
+    .pixel-agent.news { --skin:#a86d54;--hair:#30252d;--shirt:#b96560;--pants:#46394d;--trim:#e8d6b7; }
+    .pixel-agent.news .hair { left:2px;width:26px;height:9px;box-shadow:0 3px #30252d,-2px 8px #30252d,2px 8px #30252d; }
+    .pixel-agent.news .glasses,.pixel-agent.bitcoin .glasses { display:block; }
+    .pixel-agent.news .hair:after { content:"";position:absolute;right:-2px;top:6px;width:5px;height:18px;background:var(--hair); }
+    .pixel-agent.news .face:after { content:"";position:absolute;left:-3px;top:9px;width:2px;height:2px;background:#efc875;box-shadow:20px 0 #efc875; }
+    .pixel-agent.opps { --skin:#e4b181;--hair:#a64f35;--shirt:#8972ac;--pants:#424459;--trim:#e1c65e; }
+    .pixel-agent.opps .hair { left:3px;top:1px;width:8px;height:8px;box-shadow:9px -2px var(--hair),17px 1px var(--hair),-2px 7px var(--hair),8px 5px var(--hair),17px 8px var(--hair); }
+    .pixel-agent.host { --skin:#cc8b70;--hair:#53382c;--shirt:#d3a947;--pants:#394b55;--trim:#cde1dd; }
+    .pixel-agent.host .hair { left:5px;width:22px;height:7px;box-shadow:3px 4px 0 -1px var(--hair),-2px 2px 0 -1px var(--hair); }
+    .pixel-agent.host .headset { display:block; }
+    .pixel-agent.walking .shirt,.pixel-agent.going-to-desk .shirt { animation:step .22s steps(2,end) infinite alternate; }
+    .pixel-agent.working .shirt { animation:type .3s steps(2,end) infinite alternate; }
+    .pixel-agent.working .legs,.pixel-agent.seated .legs { top:37px;height:4px;box-shadow:0 7px 0 0 #292c32,14px 7px 0 0 #292c32; }
+    .pixel-agent.working .activity-tag { color:#f0d172; }
+    .pixel-agent.on-break .activity-tag { color:#d6c88c; }
+    .pixel-agent.facing-left .face { transform:scaleX(-1); }
+    .floor-lamp { position:absolute;right:7%;bottom:17%;width:12px;height:86px;background:#332d31;box-shadow:3px 0 #665044; }
+    .floor-lamp:before { content:"";position:absolute;left:-13px;top:-7px;width:38px;height:15px;background:#e7c879;clip-path:polygon(22% 0,78% 0,100% 100%,0 100%);box-shadow:0 0 24px #efcd7c88; }
+    .coffee:after { content:"";position:absolute;left:5px;top:5px;width:8px;height:4px;background:#44d3ef;box-shadow:0 0 9px #56dfff; }
+    .counter { background:#50423a;border-color:#b28a61;box-shadow:inset 0 -6px #302923,0 4px #1f1d22; }
+    .kitchen-label,.lounge-label { background:#191a22e8;border:1px solid #554b46; }
+    .couch { box-shadow:inset 0 0 0 4px #d38d91,0 6px #1d1a20; }
+    .coffee-table:after { content:"";position:absolute;left:7px;top:7px;width:20px;height:12px;background:#e6dcc4;box-shadow:25px 0 #7fc7d4; }
+    .picture:after { content:"";position:absolute;left:8px;top:7px;width:18px;height:10px;background:#dfc276;box-shadow:24px 3px #718f6d,44px -2px #67839a; }
+    .workroom { background-color:#403230;background-image:linear-gradient(30deg,transparent 49%,#ffffff0a 50%,transparent 51%),linear-gradient(-30deg,transparent 49%,#090b100c 50%,transparent 51%),linear-gradient(180deg,#17182020,#00000015);background-size:64px 40px,64px 40px,100% 100%; }
+    .kitchen,.lounge { background-image:linear-gradient(30deg,transparent 49%,#ffffff0d 50%,transparent 51%),linear-gradient(-30deg,transparent 49%,#00000016 50%,transparent 51%);background-size:52px 34px; }
+    .desk { transform:perspective(320px) rotateX(6deg) skewY(-2deg);box-shadow:0 7px 0 #261b1b,5px 10px 0 #151316,inset 0 0 0 3px #bd8751; }
+    .desk:before { background:linear-gradient(165deg,#b98550 0 76%,#815334 77%);box-shadow:inset 0 0 0 1px #d2a16b; }
+    .chair { transform:translateX(-50%) perspective(200px) rotateX(7deg);box-shadow:inset 0 0 0 3px #879397,0 4px #15191e; }
+    .monitor { background:linear-gradient(150deg,#cffaff,#4dbddd 52%,#497fa9);box-shadow:0 0 13px #66d8ffdd,0 0 26px #39aeda77,inset 0 0 0 2px #e4fbff; }
+    .station.is-working .monitor { background:linear-gradient(150deg,#f5ffe0,#f2d16c 52%,#9ca65e);box-shadow:0 0 16px #efd270ee,0 0 28px #f0cf6155,inset 0 0 0 2px #fff4c0; }
+    .pixel-agent.selected .name-tag { border-color:#e6c876;color:#fff0bd; }
+    @keyframes step { to { transform:translateY(-2px); } }
+    @keyframes type { to { transform:translateY(1px); } }
+    .name-status { color:#9ba7a1;margin-left:4px; }
+    @media(max-width:700px) { .app { width:calc(100% - 14px);margin:8px auto 18px; }.floorplan { height:570px;min-width:680px; }.details { grid-template-columns:1fr; }.station-grid { column-gap:4px; }.agent-name { font-size:9px;padding:3px 4px; } }
+  </style>
+</head>
+<body>
+<main class="app">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>PIXEL AGENTS</span></div>
+    <div class="connection"><span id="connection-dot" class="live-dot"></span><span id="connection-label">Conectando con Ollama…</span></div>
+  </header>
+  <section class="viewport" aria-label="Plano interactivo de la oficina">
+    <div id="floorplan" class="floorplan">
+      <div class="workroom">
+        <div class="room-tag">SALA DE AGENTES</div>
+        <div class="window-wall" aria-hidden="true"><div class="window-pane"></div><div class="window-pane"></div><div class="window-pane"></div></div>
+        <div class="bookcase" aria-hidden="true"></div>
+        <span class="plant p1" aria-hidden="true"></span><span class="plant p2" aria-hidden="true"></span>
+        <div class="station-grid">
+          <div class="station" id="station-bitcoin">
+            <div class="agent-name">Bitcoin<span id="state-bitcoin" class="agent-state">· En espera</span></div>
+            <div class="desk"><span class="monitor"></span><span class="keyboard"></span><span class="mug"></span></div><div class="chair"></div>
+          </div>
+          <div class="station is-idle" id="station-altcoins">
+            <div class="agent-name">Altcoins<span id="state-altcoins" class="agent-state">· Paseando</span></div>
+            <div class="desk"><span class="monitor"></span><span class="keyboard"></span><span class="mug"></span></div><div class="chair"></div>
+          </div>
+          <div class="station is-idle" id="station-news">
+            <div class="agent-name">Noticias<span id="state-news" class="agent-state">· Paseando</span></div>
+            <div class="desk"><span class="monitor"></span><span class="keyboard"></span><span class="mug"></span></div><div class="chair"></div>
+          </div>
+          <div class="station is-idle" id="station-opps">
+            <div class="agent-name">Oportunidades<span id="state-opps" class="agent-state">· Paseando</span></div>
+            <div class="desk"><span class="monitor"></span><span class="keyboard"></span><span class="mug"></span></div><div class="chair"></div>
+          </div>
+          <div class="station is-idle" id="station-host">
+            <div class="agent-name">Presentador<span id="state-host" class="agent-state">· Paseando</span></div>
+            <div class="desk"><span class="monitor"></span><span class="keyboard"></span><span class="mug"></span></div><div class="chair"></div>
+          </div>
+          <div class="station is-idle">
+            <div class="agent-name">Puesto libre</div>
+            <div class="desk"><span class="monitor"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="kitchen" aria-label="Cocina pixel art"><div class="counter"></div><div class="coffee"></div><div class="kettle"></div><div class="clock"></div><span class="kitchen-label">CAFÉ</span></div>
+      <div class="lounge" aria-label="Sala de descanso pixel art">
+        <div class="rug"></div><div class="couch"></div><div class="coffee-table"></div><div class="picture"></div><div class="floor-lamp"></div>
+        <span class="plant p1" aria-hidden="true"></span><span class="plant p2" aria-hidden="true"></span><span class="plant p3" aria-hidden="true"></span><span class="plant p4" aria-hidden="true"></span>
+        <span class="lounge-label">SALA DE DESCANSO</span>
+      </div>
+      <div class="walk-layer" aria-label="Agentes y rutas de paseo">
+        <button type="button" id="walker-bitcoin" data-agent="bitcoin" aria-label="Milo, agente Bitcoin. Seleccionar" class="pixel-agent bitcoin selected"><span class="selection-ring"></span><span class="name-tag">Milo</span><span id="activity-bitcoin" class="activity-tag">Paseando</span><span class="hair"></span><span class="face"><i class="eyes"></i><i class="glasses"></i></span><span class="beard"></span><span class="shirt"></span><span class="legs"></span></button>
+        <button type="button" id="walker-altcoins" data-agent="altcoins" aria-label="Mika, agente de altcoins. Seleccionar" class="pixel-agent alt"><span class="selection-ring"></span><span class="name-tag">Mika</span><span id="activity-altcoins" class="activity-tag">Paseando</span><span class="hair"></span><span class="face"><i class="eyes"></i></span><span class="shirt"></span><span class="legs"></span></button>
+        <button type="button" id="walker-news" data-agent="news" aria-label="Nia, agente de noticias. Seleccionar" class="pixel-agent news"><span class="selection-ring"></span><span class="name-tag">Nia</span><span id="activity-news" class="activity-tag">Paseando</span><span class="hair"></span><span class="face"><i class="eyes"></i><i class="glasses"></i></span><span class="beard"></span><span class="shirt"></span><span class="legs"></span></button>
+        <button type="button" id="walker-opps" data-agent="opportunities" aria-label="Teo, agente de oportunidades. Seleccionar" class="pixel-agent opps"><span class="selection-ring"></span><span class="name-tag">Teo</span><span id="activity-opps" class="activity-tag">Paseando</span><span class="hair"></span><span class="face"><i class="eyes"></i></span><span class="shirt"></span><span class="legs"></span></button>
+        <button type="button" id="walker-host" data-agent="presenter" aria-label="Luz, presentadora. Seleccionar" class="pixel-agent host"><span class="selection-ring"></span><span class="name-tag">Luz</span><span id="activity-host" class="activity-tag">Paseando</span><span class="hair"></span><span class="face"><i class="eyes"></i></span><span class="headset"></span><span class="shirt"></span><span class="legs"></span></button>
+      </div>
+    </div>
+    <div class="zoom" aria-label="Controles de zoom"><button id="zoom-in" type="button" aria-label="Ampliar">+</button><button id="zoom-out" type="button" aria-label="Reducir">−</button></div>
+  </section>
+  <nav class="bottom-nav" aria-label="Secciones de la oficina">
+    <button type="button" class="active" data-tab="agents">Agentes</button>
+    <button type="button" data-tab="layout">Plano</button>
+    <button type="button" data-tab="settings">Ajustes</button>
+  </nav>
+  <section class="details">
+    <div id="agent-panel" class="card">
+      <h2 id="agent-title">ANALISTA BITCOIN · MILO</h2>
+      <div class="status-line"><span id="status-dot" class="live-dot"></span><span id="status">En espera</span></div>
+      <p id="task" class="task-text">Esperando una tarea</p>
+    </div>
+    <div id="task-panel" class="card">
+      <h2 id="task-heading">TAREA PARA MILO</h2>
+      <form id="form" class="task-form"><input id="prompt" maxlength="1000" value="Explica en una frase qué es Bitcoin." aria-label="Tarea para el agente seleccionado"><button id="run" type="submit">Asignar a Milo</button></form>
+      <p id="result" class="answer">Todavía no hay resultados.</p>
+      <p id="agent-helper" class="microcopy">La respuesta se genera localmente con qwen3:4b-instruct. Para actualidad, pega la fuente o los datos en la tarea.</p>
+    </div>
+    <div id="tab-panel" class="card hidden" aria-live="polite"></div>
+  </section>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const labels = { idle:"En espera", working:"Trabajando", done:"Tarea completada", error:"Error" };
+  const agentInfo = {
+    bitcoin:{name:"Milo",role:"Analista Bitcoin",helper:"Compara, explica y resume Bitcoin. Pega datos si quieres analizar una noticia o movimiento actual.",suggestion:"Explica en una frase qué es Bitcoin."},
+    altcoins:{name:"Mika",role:"Analista de Altcoins",helper:"Pega el nombre del proyecto y los datos disponibles; distinguirá lo confirmado de lo que falta verificar.",suggestion:"Resume la utilidad y los riesgos de esta altcoin usando estos datos: [pega los datos]."},
+    news:{name:"Nia",role:"Agente de Noticias",helper:"Pega un enlace, titular o texto. Sin una fuente, no afirmará que una noticia es actual.",suggestion:"Resume esta noticia cripto y separa hechos de declaraciones: [pega fuente o texto]."},
+    opportunities:{name:"Teo",role:"Analista de Oportunidades",helper:"Incluye las métricas que quieras revisar. Señalará riesgos y no dará recomendaciones de compra.",suggestion:"Analiza estos datos e indica posibles temas, riesgos e invalidaciones: [pega los datos]."},
+    presenter:{name:"Luz",role:"Presentador",helper:"Pega notas o una investigación. Las convertirá en un guion hablado sin añadir afirmaciones nuevas.",suggestion:"Convierte estas notas en un guion de voz breve con gancho, desarrollo y cierre: [pega notas]."},
+  };
+  const routePoints = {
+    nw:[.105,.27], north:[.34,.27], ne:[.63,.27], west:[.105,.60], mid:[.34,.60], east:[.63,.60],
+    sw:[.105,.94], south:[.34,.94], se:[.63,.94], cafeDoor:[.68,.28], coffee:[.76,.29],
+    loungeDoor:[.68,.60], loungeHall:[.72,.72], loungeSeat:[.76,.86],
+  };
+  const routeGraph = {
+    nw:["north","west"], north:["nw","ne"], ne:["north","east","cafeDoor"],
+    west:["nw","mid","sw"], mid:["west","east"], east:["ne","mid","se","loungeDoor"],
+    sw:["west","south"], south:["sw","se"], se:["south","east"],
+    cafeDoor:["ne","coffee"], coffee:["cafeDoor"],
+    loungeDoor:["east","loungeHall"], loungeHall:["loungeDoor","loungeSeat"], loungeSeat:["loungeHall"],
+  };
+  const walkers = [
+    { id:"walker-bitcoin", agentId:"bitcoin", station:"station-bitcoin", state:"state-bitcoin", activity:"activity-bitcoin", seat:[.138,.49], postNode:"west", startNode:"nw", offset:[0,0], stepMs:2200, mode:"walking", stepsSinceBreak:0, previousNode:"" },
+    { id:"walker-altcoins", agentId:"altcoins", station:"station-altcoins", state:"state-altcoins", activity:"activity-altcoins", seat:[.333,.49], postNode:"mid", startNode:"north", offset:[-.006,.008], stepMs:2500, mode:"walking", stepsSinceBreak:0, previousNode:"" },
+    { id:"walker-news", agentId:"news", station:"station-news", state:"state-news", activity:"activity-news", seat:[.529,.49], postNode:"east", startNode:"ne", offset:[.007,-.006], stepMs:2350, mode:"walking", stepsSinceBreak:0, previousNode:"" },
+    { id:"walker-opps", agentId:"opportunities", station:"station-opps", state:"state-opps", activity:"activity-opps", seat:[.138,.87], postNode:"sw", startNode:"sw", offset:[-.006,.008], stepMs:2600, mode:"walking", stepsSinceBreak:0, previousNode:"" },
+    { id:"walker-host", agentId:"presenter", station:"station-host", state:"state-host", activity:"activity-host", seat:[.333,.87], postNode:"south", startNode:"south", offset:[.007,-.006], stepMs:2450, mode:"walking", stepsSinceBreak:0, previousNode:"" },
+  ];
+  let selectedAgent = "bitcoin";
+  let latestState = null;
+  let pendingAssignment = null;
+  let suggestedTask = agentInfo.bitcoin.suggestion;
+  function setActivity(walker, text) { $(walker.activity).textContent = text; }
+  function moveWalker(walker, point, duration, offset=true) {
+    const el = walker.el;
+    const fromX = (parseFloat(el.style.left) || 0) / 100;
+    const x = Math.max(.025,Math.min(.975,point[0] + (offset ? walker.offset[0] : 0)));
+    const y = Math.max(.04,Math.min(.96,point[1] + (offset ? walker.offset[1] : 0)));
+    el.classList.toggle("facing-left", x < fromX);
+    el.style.transitionDuration = `${duration}ms`;
+    el.style.left = `${x * 100}%`;
+    el.style.top = `${y * 100}%`;
+  }
+  function findRoute(start,end) {
+    const queue=[[start]], seen=new Set([start]);
+    while(queue.length) {
+      const path=queue.shift(), node=path[path.length-1];
+      if(node===end) return path;
+      for(const next of routeGraph[node]||[]) if(!seen.has(next)) { seen.add(next); queue.push([...path,next]); }
+    }
+    return [];
+  }
+  function walkRoute(walker,nodes,onDone) {
+    const token=++walker.moveToken, queue=[...nodes];
+    const next=()=>{
+      if(token!==walker.moveToken || walker.mode==="working" || walker.mode==="assigned") return;
+      if(!queue.length) { if(onDone) onDone(); return; }
+      const node=queue.shift(), point=routePoints[node];
+      walker.el.classList.add("walking");
+      moveWalker(walker,point,walker.stepMs + Math.random()*450);
+      walker.timer=setTimeout(()=>{
+        if(token!==walker.moveToken) return;
+        walker.node=node; walker.el.classList.remove("walking"); next();
+      },walker.stepMs + Math.random()*450);
+    };
+    next();
+  }
+  function scheduleIdleMove(walker,delay=650+Math.random()*950) {
+    walker.timer=setTimeout(()=>idleMove(walker),delay);
+  }
+  function beginBreak(walker,kind) {
+    const door=kind==="cafe"?"cafeDoor":"loungeDoor", stop=kind==="cafe"?"coffee":"loungeSeat";
+    walker.mode="break-travel"; walker.el.classList.remove("on-break"); setActivity(walker,kind==="cafe"?"Yendo por café":"Yendo a descansar");
+    const first=findRoute(walker.node,door).slice(1), second=findRoute(door,stop).slice(1);
+    walkRoute(walker,[...first,...second],()=>{
+      walker.mode="on-break"; walker.el.classList.remove("walking"); walker.el.classList.add("on-break");
+      setActivity(walker,kind==="cafe"?"Tomando café":"Descansando");
+      walker.timer=setTimeout(()=>{
+        walker.mode="break-travel"; walker.el.classList.remove("on-break"); setActivity(walker,"Volviendo");
+        const route=findRoute(walker.node,door).slice(1);
+        walkRoute(walker,route,()=>{walker.mode="walking";walker.stepsSinceBreak=0;setActivity(walker,"Paseando");scheduleIdleMove(walker);});
+      },3500+Math.random()*4500);
+    });
+  }
+  function idleMove(walker) {
+    if(walker.mode!=="walking") return;
+    walker.stepsSinceBreak++;
+    if(walker.stepsSinceBreak>=4 && Math.random()<.12) { beginBreak(walker,Math.random()<.5?"cafe":"lounge"); return; }
+    const neighbors=(routeGraph[walker.node]||[]).filter(node=>node!==walker.previousNode);
+    const options=neighbors.length?neighbors:(routeGraph[walker.node]||[]);
+    const next=options[Math.floor(Math.random()*options.length)];
+    walker.previousNode=walker.node;
+    walkRoute(walker,[next],()=>scheduleIdleMove(walker));
+  }
+  function startWalking() {
+    walkers.forEach((walker,index)=>{
+      walker.el=$(walker.id); walker.mode="walking"; walker.node=walker.startNode; walker.moveToken=0;
+      walker.el.style.transitionDuration="0ms"; moveWalker(walker,routePoints[walker.startNode],0);
+      setActivity(walker,"Paseando"); scheduleIdleMove(walker,350+index*480);
+    });
+  }
+  function goToPost(walker,callback) {
+    clearTimeout(walker.timer); walker.moveToken++;
+    walker.mode="to-desk"; walker.el.classList.remove("walking","on-break","working","seated");
+    setActivity(walker,"Al puesto"); $(walker.state).textContent="· En camino";
+    const route=findRoute(walker.node,walker.postNode).slice(1);
+    walkRoute(walker,route,()=>{
+      walker.node=walker.postNode; walker.el.classList.remove("walking");
+      moveWalker(walker,walker.seat,850,false); walker.el.classList.add("going-to-desk");
+      walker.timer=setTimeout(()=>{
+        if(walker.mode!=="to-desk") return;
+        walker.mode="assigned"; walker.el.classList.remove("going-to-desk"); walker.el.classList.add("seated");
+        setActivity(walker,"En su silla"); if(callback) callback();
+      },900);
+    });
+  }
+  function leavePost(walker) {
+    clearTimeout(walker.timer); walker.moveToken++;
+    walker.mode="walking"; walker.el.classList.remove("working","seated","going-to-desk"); walker.el.classList.add("walking");
+    moveWalker(walker,routePoints[walker.postNode],700,false); setActivity(walker,"Paseando");
+    walker.timer=setTimeout(()=>{walker.el.classList.remove("walking");scheduleIdleMove(walker,500+Math.random()*900);},750);
+  }
+  function setAgentWorkMode(walker,working) {
+    if(working) {
+      if(walker.mode==="working" || walker.mode==="to-desk") return;
+      if(walker.mode==="assigned") { walker.mode="working"; walker.el.classList.remove("seated"); walker.el.classList.add("working"); setActivity(walker,"Trabajando"); return; }
+      goToPost(walker,()=>{ if(walker.mode==="assigned") {walker.mode="working";walker.el.classList.remove("seated");walker.el.classList.add("working");setActivity(walker,"Trabajando");} });
+      return;
+    }
+    if(walker.mode==="working" || walker.mode==="assigned") leavePost(walker);
+  }
+  function present(data) { latestState=data; paint(data); }
+  function renderSelection() {
+    const person=agentInfo[selectedAgent], current=latestState && latestState.agent_id===selectedAgent;
+    const assignment=pendingAssignment && pendingAssignment.agentId===selectedAgent ? pendingAssignment : null;
+    $("agent-title").textContent=`${person.role.toUpperCase()} · ${person.name.toUpperCase()}`;
+    $("task-heading").textContent=`TAREA PARA ${person.name.toUpperCase()}`;
+    $("prompt").setAttribute("aria-label",`Tarea para ${person.role}`);
+    $("run").textContent=`Asignar a ${person.name}`;
+    $("agent-helper").textContent=person.helper;
+    if(assignment) { $("status").textContent="Yendo a su puesto"; $("task").textContent=assignment.task; $("result").textContent="El agente recorre la ruta hasta su silla antes de empezar."; }
+    else if(current) { $("status").textContent=labels[latestState.status]||latestState.status; $("task").textContent=latestState.task; $("result").textContent=latestState.status==="done"?latestState.result:latestState.status==="error"?latestState.error:latestState.status==="working"?"Trabajando en la tarea asignada…":"Aún no hay una respuesta."; }
+    else { $("status").textContent="En espera"; $("task").textContent="Sin tarea asignada"; $("result").textContent="Elige una tarea para este agente."; }
+    $("status-dot").className="live-dot "+(assignment?"working":current&&latestState.status==="working"?"working":current&&latestState.status==="done"?"ready":"");
+    $("run").disabled=Boolean(pendingAssignment)||(latestState&&latestState.status==="working");
+  }
+  function paint(data) {
+    const status = labels[data.status] || data.status;
+    const activeId = data.agent_id || "bitcoin";
+    const sharedSelection = data.selected_agent;
+    if (sharedSelection && agentInfo[sharedSelection] && sharedSelection !== selectedAgent) {
+      const promptValue = $("prompt").value.trim();
+      selectedAgent = sharedSelection;
+      document.querySelectorAll(".pixel-agent").forEach(agent => agent.classList.toggle("selected",agent.dataset.agent===selectedAgent));
+      if(promptValue===suggestedTask || !promptValue) { suggestedTask=agentInfo[selectedAgent].suggestion; $("prompt").value=suggestedTask; }
+    }
+    $("connection-dot").className = "live-dot " + (data.status === "error" ? "" : "ready");
+    $("connection-label").textContent = data.status === "error" ? "Ollama no disponible" : "Ollama local · conectado";
+    walkers.forEach(walker => {
+      const currentAgent = walker.agentId === activeId;
+      const isWorking = currentAgent && data.status === "working";
+      setAgentWorkMode(walker, isWorking);
+      $(walker.station).className = "station " + (isWorking ? "is-working" : "is-idle");
+      if (currentAgent && data.status !== "idle") {
+        $(walker.state).textContent = "· " + (walker.mode==="to-desk"?"En camino":status);
+        $(walker.state).className = "agent-state " + (isWorking ? "working" : data.status === "done" ? "ready" : "");
+      }
+    });
+    renderSelection();
+  }
+  async function refresh() {
+    try { const response = await fetch("/api/status"); if (!response.ok) throw new Error("offline"); present(await response.json()); }
+    catch { $("connection-dot").className = "live-dot"; $("connection-label").textContent = "Sin conexión con el servidor local"; }
+  }
+  function syncSelection(agentId) {
+    fetch("/api/select",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({agent:agentId})}).catch(()=>{});
+  }
+  $("form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const task = $("prompt").value.trim(); if (!task) return;
+    const agentId=selectedAgent, walker=walkers.find(item=>item.agentId===agentId);
+    pendingAssignment={agentId,task}; renderSelection();
+    goToPost(walker,async()=>{
+      try {
+        const response=await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({task,agent:agentId})});
+        const data=await response.json();
+        if(!response.ok) { pendingAssignment=null; setAgentWorkMode(walker,false); $("result").textContent=data.error||"No se pudo iniciar la tarea."; return; }
+        pendingAssignment=null; await refresh();
+      } catch(error) { pendingAssignment=null; setAgentWorkMode(walker,false); $("result").textContent="No se pudo contactar con el servidor local."; }
+    });
+  });
+  document.querySelectorAll(".pixel-agent").forEach(button=>button.addEventListener("click",()=>{
+    selectedAgent=button.dataset.agent;
+    document.querySelectorAll(".pixel-agent").forEach(agent=>agent.classList.toggle("selected",agent.dataset.agent===selectedAgent));
+    syncSelection(selectedAgent);
+    if($("prompt").value.trim()===suggestedTask || !$("prompt").value.trim()) { suggestedTask=agentInfo[selectedAgent].suggestion; $("prompt").value=suggestedTask; }
+    renderSelection();
+  }));
+  let zoom = 1;
+  $("zoom-in").addEventListener("click", () => { zoom = Math.min(1.3, zoom + .1); $("floorplan").style.zoom = zoom; });
+  $("zoom-out").addEventListener("click", () => { zoom = Math.max(.8, zoom - .1); $("floorplan").style.zoom = zoom; });
+  document.querySelectorAll("[data-tab]").forEach(button => button.addEventListener("click", () => {
+    document.querySelectorAll("[data-tab]").forEach(item => item.classList.toggle("active", item === button));
+    const tab = button.dataset.tab;
+    $("agent-panel").classList.toggle("hidden", tab !== "agents");
+    $("task-panel").classList.toggle("hidden", tab !== "agents");
+    $("tab-panel").classList.toggle("hidden", tab === "agents");
+    if (tab === "layout") $("tab-panel").innerHTML = '<h2>PLANO DE LA OFICINA</h2><p class="tab-info">Cinco puestos, sala de descanso y café. Los paseos usan pasillos definidos y evitan los escritorios; las pausas son aleatorias y breves.</p>';
+    if (tab === "settings") $("tab-panel").innerHTML = '<h2>ESTADO LOCAL</h2><p class="tab-info">Modelo: qwen3:4b-instruct · Motor: Ollama · Servicio: 127.0.0.1. Las tareas se procesan localmente; las fuentes actuales se deben pegar en la tarea hasta conectar investigación automática.</p>';
+  }));
+  startWalking(); renderSelection(); refresh(); setInterval(refresh, 700);
+</script>
+</body>
+</html>
