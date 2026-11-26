@@ -47,7 +47,7 @@ Para crear un ejecutable nuevo sin reemplazar los anteriores: `powershell -Execu
 
 ## Fase 2 · refinamiento y revisión
 
-Abre `E:\AI OFFICE\godot_office\project.godot` con Godot 4.7.2 para revisar el proyecto fuente. El ejecutable exportado de esta iteración está en `E:\AI OFFICE\release\Pixel Agents Phase 2.exe`; se generó con un nombre nuevo y conserva los ejecutables anteriores.
+Abre `F:\AI OFFICE\godot_office\project.godot` con Godot 4.7.2 para revisar el proyecto fuente. El ejecutable actual está en `F:\AI OFFICE\release\Pixel Agents - Clipper Suite 3.exe`; los vídeos autorizados y clips generados siguen almacenándose en E:.
 
 Para probarlo, selecciona agentes y usa los controles de cámara de la cabecera; haz clic derecho en un personaje para enviarlo por café o a descansar y observa que vuelve por una ruta libre; cambia entre dos chats sin historial para verificar el saludo y destinatario; asigna una tarea local para ver el estado del puesto, el aviso de finalización y el resultado. Las tareas reales necesitan Python y Ollama con `qwen3:4b-instruct`; Scout necesita conexión a Commons. La prueba de navegación también se puede ejecutar sin servicios: `godot_office/tools/Godot_v4.7.2-stable_win64_console.exe --headless --path godot_office --script res://tests/navigation_smoke_test.gd`. La prueba UI usa `res://tests/ui_smoke_test.gd`. El estado de QA y los límites de inspección visual están en [el plan de refinamiento](../docs/phase-2-refinement-plan.md).
 
