@@ -1,6 +1,6 @@
 extends Node3D
 
-const API_URL := "http://127.0.0.1:8767/api/status"
+const API_URL := "http://127.0.0.1:8768/api/status"
 const AGENT_APPEARANCE_CATALOG := "res://data/catalogs/agent_appearances.json"
 const FREE_TEAM_AGENT_IDS: Array[String] = ["news", "presenter", "publisher"]
 const FREE_TEAM_AGENT_DEFAULTS := {
@@ -2873,7 +2873,7 @@ func start_backend() -> void:
 		return
 	backend_start_attempted=true
 	backend_retry_deadline=Time.get_ticks_msec()+15000
-	OS.set_environment("PIXEL_AGENTS_PORT","8767")
+	OS.set_environment("PIXEL_AGENTS_PORT","8768")
 	var bundled_script:=FileAccess.open("res://backend/office.py",FileAccess.READ)
 	if bundled_script==null:
 		show_connection_error()
