@@ -1,13 +1,19 @@
 extends Node3D
 
-const API_URL := "http://127.0.0.1:8766/api/status"
+const API_URL := "http://127.0.0.1:8767/api/status"
 const AGENT_APPEARANCE_CATALOG := "res://data/catalogs/agent_appearances.json"
+const FREE_TEAM_AGENT_IDS: Array[String] = ["news", "presenter", "publisher"]
+const FREE_TEAM_AGENT_DEFAULTS := {
+	"news": {"name": "Nexa", "role": "Scout"},
+	"presenter": {"name": "Milo", "role": "Clipper"},
+	"publisher": {"name": "Zenith", "role": "Publisher"},
+}
 const AGENT_SPECS: Array[Dictionary] = [
 	{"id":"bitcoin", "name":"Milo", "role":"BITCOIN", "desk":Vector2(-4.25,-2.55), "row":"north", "start":"west_mid"},
 	{"id":"altcoins", "name":"Mika", "role":"ALTCOINS", "desk":Vector2(-1.95,-2.55), "row":"north", "start":"north_west"},
-	{"id":"news", "name":"Nia", "role":"NOTICIAS", "desk":Vector2(0.35,-2.55), "row":"north", "start":"north_east"},
+	{"id":"news", "name":"Nexa", "role":"SCOUT", "desk":Vector2(0.35,-2.55), "row":"north", "start":"north_east"},
 	{"id":"opportunities", "name":"Teo", "role":"OPORTUNIDADES", "desk":Vector2(-3.15,0.72), "row":"south", "start":"south_west"},
-	{"id":"presenter", "name":"Luz", "role":"PRESENTADOR", "desk":Vector2(-0.65,0.72), "row":"south", "start":"east_south"},
+	{"id":"presenter", "name":"Milo", "role":"CLIPPER", "desk":Vector2(-0.65,0.72), "row":"south", "start":"east_south"},
 	{"id":"programmer", "name":"Ada", "role":"PROGRAMADOR", "desk":Vector2(1.15,0.72), "row":"south", "start":"lane_programmer"}
 ]
 
@@ -19,6 +25,11 @@ var agent_summary_label: Label
 var connection_label: Label
 var service_status_label: Label
 var current_task_label: Label
+var clipper_progress_section: VBoxContainer
+var clipper_progress_label: Label
+var clipper_progress_bar: ProgressBar
+var clipper_progress_task_id := ""
+var clipper_progress_started_msec := 0
 var result_meta_label: Label
 var phase_label: Label
 var task_input: TextEdit
@@ -32,9 +43,28 @@ var code_files_loaded := false
 var code_files_request_in_flight := false
 var research_focus_input: LineEdit
 var scout_topic_input: LineEdit
-var clip_video_picker: OptionButton
-var clip_languages_input: LineEdit
 var clip_folder_label: Label
+var clip_count_picker: OptionButton
+var clip_duration_picker: OptionButton
+var clip_language_es: CheckBox
+var clip_language_en: CheckBox
+var clip_source_label: Label
+var clipper_summary_label: Label
+var clipper_generate_button: Button
+var clipper_open_results_button: Button
+var clipper_dialog: AcceptDialog
+var clipper_file_dialog: FileDialog
+var clipper_output_dialog: FileDialog
+var clipper_source_path := ""
+var clipper_source_directory := ""
+var clipper_output_directory := ""
+var clipper_selected_output_directory := ""
+var clipper_results_directory := ""
+var clip_preview_section: VBoxContainer
+var clip_preview_row: HBoxContainer
+var clipper_preview_task_id := ""
+var clipper_settings_pending := false
+var chat_quick_actions: HBoxContainer
 var local_videos_request: HTTPRequest
 var publisher_clip_picker: OptionButton
 var publisher_language_input: LineEdit
@@ -54,6 +84,8 @@ var chat_input: LineEdit
 var chat_hint: Label
 var chat_request: HTTPRequest
 var chat_rendered_signature := ""
+var startup_chat_clear_requested := false
+var startup_chat_clear_complete := false
 var agent_activity_labels: Dictionary = {}
 var task_history_label: Label
 var roster_button: Button
@@ -864,21 +896,29 @@ func create_notification_hud() -> void:
 	if hud_root==null: return
 	notification_panel=PanelContainer.new()
 	notification_panel.name="Aviso temporal"
-	notification_panel.anchor_left=0.27
-	notification_panel.anchor_right=0.66
-	notification_panel.anchor_top=0.12
-	notification_panel.anchor_bottom=0.22
+	notification_panel.anchor_left=0.39
+	notification_panel.anchor_right=0.62
+	notification_panel.anchor_top=0.105
+	notification_panel.anchor_bottom=0.18
+	notification_panel.custom_minimum_size=Vector2(0,58)
+	notification_panel.add_theme_stylebox_override("panel",make_panel_style(Color("111923"),Color("436b5a")))
 	notification_panel.visible=false
 	hud_root.add_child(notification_panel)
 	var row:=HBoxContainer.new()
-	row.add_theme_constant_override("separation",8)
+	row.add_theme_constant_override("separation",10)
 	notification_panel.add_child(row)
+	var icon:=Label.new()
+	icon.text="●"
+	icon.add_theme_color_override("font_color",Color("8ddd91"))
+	icon.add_theme_font_size_override("font_size",16)
+	row.add_child(icon)
 	notification_label=Label.new()
 	notification_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	notification_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(notification_label)
 	notification_button=Button.new()
 	notification_button.text="Ver"
+	notification_button.custom_minimum_size=Vector2(118,34)
 	notification_button.pressed.connect(open_current_notification)
 	row.add_child(notification_button)
 	var timer:=Timer.new()
@@ -896,9 +936,11 @@ func show_agent_notification(agent: Dictionary, message: String, failed: bool=fa
 	active_notification_task=str(latest_api_data.get("task_id",""))
 	var profile: Dictionary=agent.get("spec",{})
 	var name:=str(profile.get("name","Agente"))
-	notification_label.text=("⚠  " if failed else "✓  ")+name+" · "+message
+	var is_clipper:=str(agent.get("id",""))=="presenter"
+	notification_label.text=("Error · " if failed else (message if is_clipper else name+" · "+message))
 	notification_label.add_theme_color_override("font_color",Color("ff8171") if failed else Color("d5e5ee"))
 	notification_button.set_meta("agent_id",str(agent["id"]))
+	notification_button.text="Abrir carpeta" if is_clipper else "Ver"
 	notification_panel.show()
 	var timer:=notification_panel.get_meta("timer") as Timer
 	timer.start()
@@ -907,12 +949,21 @@ func open_current_notification() -> void:
 	var agent_id:=str(notification_button.get_meta("agent_id",""))
 	notification_panel.hide()
 	if agent_id.is_empty(): return
+	if agent_id=="presenter":
+		var results_path:=str(latest_api_data.get("script_path",clipper_results_directory))
+		if not results_path.is_empty() and DirAccess.dir_exists_absolute(results_path):
+			OS.shell_open(results_path)
+		else:
+			if phase_label!=null: phase_label.text="No se encuentra la carpeta de clips: "+results_path
+		return
 	work_panel_control.show()
 	chat_panel.show()
 	focus_mode_active=false
 	if agent_id=="publisher":
 		right_tabs.current_tab=1
 		request_publisher_queue()
+	elif agent_id=="presenter":
+		right_tabs.current_tab=0
 	else:
 		right_tabs.current_tab=2
 	set_selected_agent(agent_id)
@@ -1039,6 +1090,9 @@ func build_hud() -> void:
 	workflow_stack=create_right_tab(right_tabs,"Producción")
 	advanced_stack=create_right_tab(right_tabs,"Avanzado")
 	var work_stack: VBoxContainer=workflow_stack
+	var profile_top_gap:=Control.new()
+	profile_top_gap.custom_minimum_size=Vector2(0,10)
+	profile_stack.add_child(profile_top_gap)
 	var work_title := Label.new()
 	work_title.text = "TU COMPAÑERO DE EQUIPO"
 	work_title.add_theme_font_size_override("font_size",11)
@@ -1048,7 +1102,7 @@ func build_hud() -> void:
 	quest_title.text="TAREAS DE LOS AGENTES"
 	quest_title.add_theme_font_size_override("font_size",11)
 	quest_title.add_theme_color_override("font_color",Color("e7c879"))
-	profile_stack.add_child(quest_title)
+	workflow_stack.add_child(quest_title)
 	for spec in runtime_agent_specs:
 		var activity:=Label.new()
 		activity.text=str(spec["name"]).to_upper()+" · DISPONIBLE\nSin tarea activa"
@@ -1057,18 +1111,18 @@ func build_hud() -> void:
 		activity.add_theme_font_size_override("font_size",10)
 		activity.add_theme_color_override("font_color",Color("b5bfc2"))
 		activity.visible=["bitcoin","news","presenter","publisher"].has(str(spec["id"]))
-		profile_stack.add_child(activity)
+		workflow_stack.add_child(activity)
 		agent_activity_labels[str(spec["id"])]=activity
 	var history_toggle:=Button.new()
 	history_toggle.text="HISTORIAL DE TAREAS  ▸"
-	profile_stack.add_child(history_toggle)
+	workflow_stack.add_child(history_toggle)
 	task_history_label=Label.new()
 	task_history_label.name="Historial persistente de tareas"
 	task_history_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	task_history_label.add_theme_font_size_override("font_size",10)
 	task_history_label.add_theme_color_override("font_color",Color("b5bfc2"))
 	task_history_label.visible=false
-	profile_stack.add_child(task_history_label)
+	workflow_stack.add_child(task_history_label)
 	history_toggle.pressed.connect(func()->void:
 		task_history_label.visible=not task_history_label.visible
 		history_toggle.text="HISTORIAL DE TAREAS  ▾" if task_history_label.visible else "HISTORIAL DE TAREAS  ▸"
@@ -1097,40 +1151,41 @@ func build_hud() -> void:
 	current_task_label.add_theme_font_size_override("font_size",11)
 	current_task_label.add_theme_color_override("font_color",Color("b5bfc2"))
 	profile_stack.add_child(current_task_label)
-	var profile_actions:=GridContainer.new()
-	profile_actions.columns=2
-	profile_actions.add_theme_constant_override("h_separation",6)
-	profile_actions.add_theme_constant_override("v_separation",6)
-	profile_stack.add_child(profile_actions)
-	var scout_action:=Button.new()
-	scout_action.text="⌕  Investigar"
-	scout_action.pressed.connect(show_workflow_section.bind("scout"))
-	profile_actions.add_child(scout_action)
-	var clip_action:=Button.new()
-	clip_action.text="▣  Crear vídeo"
-	clip_action.pressed.connect(show_workflow_section.bind("clipper"))
-	profile_actions.add_child(clip_action)
-	var publish_action:=Button.new()
-	publish_action.text="↗  Publicar"
-	publish_action.pressed.connect(show_workflow_section.bind("publisher"))
-	profile_actions.add_child(publish_action)
-	var talk_action:=Button.new()
-	talk_action.text="◌  Hablar"
-	talk_action.pressed.connect(func()->void: chat_input.grab_focus())
-	profile_actions.add_child(talk_action)
-	profile_stack.move_child(selection_label,1)
-	profile_stack.move_child(status_label,2)
-	profile_stack.move_child(agent_summary_label,3)
-	profile_stack.move_child(current_task_label,4)
-	profile_stack.move_child(profile_actions,5)
-	profile_stack.move_child(quest_title,6)
-	var activity_index:=7
-	for spec in runtime_agent_specs:
-		var activity_label: Label=agent_activity_labels[str(spec["id"])]
-		profile_stack.move_child(activity_label,activity_index)
-		activity_index+=1
-	profile_stack.move_child(history_toggle,activity_index)
-	profile_stack.move_child(task_history_label,activity_index+1)
+	clipper_progress_section=VBoxContainer.new()
+	clipper_progress_section.name="Progreso de Clipper"
+	clipper_progress_section.visible=false
+	clipper_progress_section.add_theme_constant_override("separation",4)
+	clipper_progress_bar=ProgressBar.new()
+	clipper_progress_bar.min_value=0
+	clipper_progress_bar.max_value=100
+	clipper_progress_bar.show_percentage=true
+	clipper_progress_bar.custom_minimum_size=Vector2(0,18)
+	clipper_progress_section.add_child(clipper_progress_bar)
+	clipper_progress_label=Label.new()
+	clipper_progress_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	clipper_progress_label.add_theme_font_size_override("font_size",10)
+	clipper_progress_label.add_theme_color_override("font_color",Color("b5bfc2"))
+	clipper_progress_section.add_child(clipper_progress_label)
+	profile_stack.add_child(clipper_progress_section)
+	clip_preview_section=VBoxContainer.new()
+	clip_preview_section.name="Vista previa de clips"
+	clip_preview_section.visible=false
+	clip_preview_section.add_theme_constant_override("separation",5)
+	var preview_heading:=Label.new()
+	preview_heading.text="VISTA PREVIA DE CLIPS · PULSA PARA ABRIR"
+	preview_heading.add_theme_color_override("font_color",Color("e7c879"))
+	preview_heading.add_theme_font_size_override("font_size",10)
+	clip_preview_section.add_child(preview_heading)
+	clip_preview_row=HBoxContainer.new()
+	clip_preview_row.add_theme_constant_override("separation",7)
+	clip_preview_section.add_child(clip_preview_row)
+	profile_stack.add_child(clip_preview_section)
+	profile_stack.move_child(selection_label,2)
+	profile_stack.move_child(status_label,3)
+	profile_stack.move_child(agent_summary_label,4)
+	profile_stack.move_child(current_task_label,5)
+	profile_stack.move_child(clipper_progress_section,6)
+	profile_stack.move_child(clip_preview_section,7)
 	task_heading_label = Label.new()
 	task_heading_label.text="NUEVA TAREA"
 	task_heading_label.add_theme_font_size_override("font_size",11)
@@ -1230,26 +1285,21 @@ func build_hud() -> void:
 	clipper_info.add_theme_font_size_override("font_size",10)
 	clipper_info.add_theme_color_override("font_color",Color("b5bfc2"))
 	work_stack.add_child(clipper_info)
-	clip_video_picker=OptionButton.new()
-	clip_video_picker.name="Vídeos locales autorizados"
-	work_stack.add_child(clip_video_picker)
-	var refresh_videos:=Button.new()
-	refresh_videos.text="Actualizar vídeos locales"
-	refresh_videos.pressed.connect(request_local_videos)
-	work_stack.add_child(refresh_videos)
+	var configure_clips:=Button.new()
+	configure_clips.text="Configurar y crear clips…"
+	configure_clips.pressed.connect(open_clipper_settings)
+	work_stack.add_child(configure_clips)
 	clip_folder_label=Label.new()
+	clip_folder_label.text="La carpeta de salida se mostrará aquí al terminar."
 	clip_folder_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	clip_folder_label.add_theme_font_size_override("font_size",9)
 	clip_folder_label.add_theme_color_override("font_color",Color("9db2c5"))
 	work_stack.add_child(clip_folder_label)
-	clip_languages_input=LineEdit.new()
-	clip_languages_input.text="es,en"
-	clip_languages_input.placeholder_text="Idiomas · es,en"
-	work_stack.add_child(clip_languages_input)
-	var process_clip_button:=Button.new()
-	process_clip_button.text="Crear clips para revisar"
-	process_clip_button.pressed.connect(start_clipper)
-	work_stack.add_child(process_clip_button)
+	clipper_open_results_button=Button.new()
+	clipper_open_results_button.text="Abrir última carpeta de clips"
+	clipper_open_results_button.disabled=true
+	clipper_open_results_button.pressed.connect(open_clipper_results)
+	work_stack.add_child(clipper_open_results_button)
 	var publisher_title:=Label.new()
 	publisher_title.text="PUBLISHER · BORRADORES Y APROBACIÓN"
 	publisher_title.add_theme_font_size_override("font_size",11)
@@ -1430,7 +1480,7 @@ func show_workflow_section(section: String) -> void:
 			scout_topic_input.grab_focus()
 		"clipper":
 			request_local_videos()
-			clip_video_picker.grab_focus()
+			open_clipper_settings()
 		"publisher":
 			request_publisher_clips()
 			request_publisher_queue()
@@ -1907,30 +1957,9 @@ func build_chat_hud(hud: Control) -> void:
 	chat_transcript.add_theme_font_size_override("normal_font_size",11)
 	chat_transcript.add_theme_color_override("default_color",Color("d6dfdf"))
 	stack.add_child(chat_transcript)
-	var quick_actions:=HBoxContainer.new()
-	quick_actions.add_theme_constant_override("separation",5)
-	stack.add_child(quick_actions)
-	var investigate_action:=Button.new()
-	investigate_action.text="⌕ Investigar"
-	investigate_action.pressed.connect(show_workflow_section.bind("scout"))
-	quick_actions.add_child(investigate_action)
-	var content_action:=Button.new()
-	content_action.text="✎ Crear contenido"
-	content_action.pressed.connect(show_advanced_task)
-	quick_actions.add_child(content_action)
-	var video_action:=Button.new()
-	video_action.text="▣ Crear vídeo"
-	video_action.pressed.connect(show_workflow_section.bind("clipper"))
-	quick_actions.add_child(video_action)
-	var publish_action:=Button.new()
-	publish_action.text="↗ Publicar"
-	publish_action.pressed.connect(show_workflow_section.bind("publisher"))
-	quick_actions.add_child(publish_action)
-	var files_action:=Button.new()
-	files_action.text="Archivos · Próx."
-	files_action.disabled=true
-	files_action.tooltip_text="La biblioteca general de archivos aún no está implementada."
-	quick_actions.add_child(files_action)
+	chat_quick_actions=HBoxContainer.new()
+	chat_quick_actions.add_theme_constant_override("separation",5)
+	stack.add_child(chat_quick_actions)
 	var row:=HBoxContainer.new()
 	row.add_theme_constant_override("separation",6)
 	stack.add_child(row)
@@ -1956,6 +1985,326 @@ func build_chat_hud(hud: Control) -> void:
 	chat_hint.add_theme_font_size_override("font_size",9)
 	chat_hint.add_theme_color_override("font_color",Color("9db2c5"))
 	stack.add_child(chat_hint)
+	build_clipper_dialog()
+	update_contextual_actions()
+
+func build_clipper_dialog() -> void:
+	clipper_dialog=ConfirmationDialog.new()
+	clipper_dialog.title="Clipper · crear clips"
+	style_clipper_window(clipper_dialog)
+	clipper_dialog.dialog_text=""
+	clipper_dialog.ok_button_text="Generar clips"
+	clipper_dialog.confirmed.connect(start_clipper)
+	var form:=VBoxContainer.new()
+	form.custom_minimum_size=Vector2(630,0)
+	form.add_theme_constant_override("separation",10)
+	var source_heading:=Label.new()
+	source_heading.text="1 · VÍDEO DE ENTRADA"
+	source_heading.add_theme_color_override("font_color",Color("e7c879"))
+	source_heading.add_theme_font_size_override("font_size",13)
+	form.add_child(source_heading)
+	var choose_source:=Button.new()
+	choose_source.text="Seleccionar vídeo…"
+	choose_source.pressed.connect(open_clipper_source)
+	form.add_child(choose_source)
+	var source_card:=PanelContainer.new()
+	var source_style:=StyleBoxFlat.new()
+	source_style.bg_color=Color("171d27")
+	source_style.border_color=Color("b97947")
+	source_style.set_border_width_all(1)
+	source_style.set_corner_radius_all(6)
+	source_style.content_margin_left=12
+	source_style.content_margin_right=12
+	source_style.content_margin_top=10
+	source_style.content_margin_bottom=10
+	source_card.add_theme_stylebox_override("panel",source_style)
+	clip_source_label=Label.new()
+	clip_source_label.text="Todavía no has seleccionado ningún vídeo."
+	clip_source_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	clip_source_label.add_theme_font_size_override("font_size",14)
+	clip_source_label.add_theme_color_override("font_color",Color("f2eee4"))
+	source_card.add_child(clip_source_label)
+	form.add_child(source_card)
+	var source_hint:=Label.new()
+	source_hint.text="Vídeo autorizado · MP4, MOV, MKV, WEBM, AVI o M4V · máximo 1,5 GB. Si eliges uno externo se copia al proyecto; si ya está allí, no se duplica."
+	source_hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	source_hint.add_theme_color_override("font_color",Color("b5bfc2"))
+	source_hint.add_theme_font_size_override("font_size",11)
+	form.add_child(source_hint)
+	form.add_child(HSeparator.new())
+	var settings_heading:=Label.new()
+	settings_heading.text="2 · CANTIDAD Y DURACIÓN"
+	settings_heading.add_theme_color_override("font_color",Color("e7c879"))
+	settings_heading.add_theme_font_size_override("font_size",13)
+	form.add_child(settings_heading)
+	var settings_row:=HBoxContainer.new()
+	settings_row.add_theme_constant_override("separation",20)
+	var count_column:=VBoxContainer.new()
+	var count_label:=Label.new()
+	count_label.text="Número de clips (1–3)"
+	count_column.add_child(count_label)
+	clip_count_picker=OptionButton.new()
+	for count in range(1,4): clip_count_picker.add_item(str(count),count)
+	clip_count_picker.select(2)
+	clip_count_picker.item_selected.connect(func(_index:int)->void: update_clipper_summary())
+	count_column.add_child(clip_count_picker)
+	settings_row.add_child(count_column)
+	var duration_column:=VBoxContainer.new()
+	var duration_label:=Label.new()
+	duration_label.text="Duración de cada clip"
+	duration_column.add_child(duration_label)
+	clip_duration_picker=OptionButton.new()
+	for duration in [15,20,30]: clip_duration_picker.add_item("%d segundos" % duration,duration)
+	clip_duration_picker.select(2)
+	clip_duration_picker.item_selected.connect(func(_index:int)->void: update_clipper_summary())
+	duration_column.add_child(clip_duration_picker)
+	settings_row.add_child(duration_column)
+	form.add_child(settings_row)
+	var settings_hint:=Label.new()
+	settings_hint.text="Elige cuántos clips quieres. Cada uno mostrará un momento distinto; la duración se aplica a cada clip."
+	settings_hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	settings_hint.add_theme_color_override("font_color",Color("b5bfc2"))
+	settings_hint.add_theme_font_size_override("font_size",11)
+	form.add_child(settings_hint)
+	form.add_child(HSeparator.new())
+	var language_heading:=Label.new()
+	language_heading.text="3 · IDIOMA DE LOS SUBTÍTULOS"
+	language_heading.add_theme_color_override("font_color",Color("e7c879"))
+	language_heading.add_theme_font_size_override("font_size",13)
+	form.add_child(language_heading)
+	var language_row:=HBoxContainer.new()
+	clip_language_es=CheckBox.new()
+	clip_language_es.text="Español"
+	clip_language_es.button_pressed=true
+	clip_language_es.toggled.connect(func(_pressed:bool)->void: update_clipper_summary())
+	language_row.add_child(clip_language_es)
+	clip_language_en=CheckBox.new()
+	clip_language_en.text="Inglés"
+	clip_language_en.toggled.connect(func(_pressed:bool)->void: update_clipper_summary())
+	language_row.add_child(clip_language_en)
+	form.add_child(language_row)
+	form.add_child(HSeparator.new())
+	var output_heading:=Label.new()
+	output_heading.text="DESTINO DE LOS RESULTADOS"
+	output_heading.add_theme_color_override("font_color",Color("e7c879"))
+	output_heading.add_theme_font_size_override("font_size",13)
+	form.add_child(output_heading)
+	var output_row:=HBoxContainer.new()
+	var choose_output:=Button.new()
+	choose_output.text="Elegir carpeta…"
+	choose_output.pressed.connect(open_clipper_output)
+	output_row.add_child(choose_output)
+	var default_output:=Button.new()
+	default_output.text="Usar carpeta del proyecto"
+	default_output.pressed.connect(reset_clipper_output)
+	output_row.add_child(default_output)
+	form.add_child(output_row)
+	clipper_summary_label=Label.new()
+	clipper_summary_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	clipper_summary_label.add_theme_font_size_override("font_size",11)
+	form.add_child(clipper_summary_label)
+	var scroll:=ScrollContainer.new()
+	scroll.custom_minimum_size=Vector2(630,430)
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.add_child(form)
+	var content_panel:=PanelContainer.new()
+	var content_style:=StyleBoxFlat.new()
+	content_style.bg_color=Color("111720")
+	content_style.border_color=Color("76502f")
+	content_style.set_border_width_all(1)
+	content_style.set_corner_radius_all(6)
+	content_style.content_margin_left=12
+	content_style.content_margin_right=12
+	content_style.content_margin_top=10
+	content_style.content_margin_bottom=10
+	content_panel.add_theme_stylebox_override("panel",content_style)
+	content_panel.add_child(scroll)
+	clipper_dialog.add_child(content_panel)
+	add_child(clipper_dialog)
+	clipper_generate_button=clipper_dialog.get_ok_button()
+	clipper_generate_button.text="Generar clips"
+	clipper_generate_button.disabled=true
+	clipper_generate_button.pressed.connect(func()->void: clipper_dialog.hide())
+	clipper_file_dialog=FileDialog.new()
+	clipper_file_dialog.title="Seleccionar vídeo local"
+	style_clipper_window(clipper_file_dialog)
+	clipper_file_dialog.mode_overrides_title=false
+	clipper_file_dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE
+	clipper_file_dialog.access=FileDialog.ACCESS_FILESYSTEM
+	clipper_file_dialog.dialog_hide_on_ok=true
+	clipper_file_dialog.ok_button_text="Seleccionar vídeo"
+	clipper_file_dialog.cancel_button_text="Cancelar"
+	clipper_file_dialog.add_filter("*.mp4, *.mov, *.mkv, *.webm, *.avi, *.m4v ; Vídeos")
+	clipper_file_dialog.file_selected.connect(import_clipper_source)
+	add_child(clipper_file_dialog)
+	clipper_output_dialog=FileDialog.new()
+	clipper_output_dialog.title="Seleccionar carpeta para guardar los clips"
+	style_clipper_window(clipper_output_dialog)
+	clipper_output_dialog.mode_overrides_title=false
+	clipper_output_dialog.file_mode=FileDialog.FILE_MODE_OPEN_DIR
+	clipper_output_dialog.access=FileDialog.ACCESS_FILESYSTEM
+	clipper_output_dialog.dialog_hide_on_ok=true
+	clipper_output_dialog.ok_button_text="Usar esta carpeta"
+	clipper_output_dialog.cancel_button_text="Cancelar"
+	clipper_output_dialog.dir_selected.connect(set_clipper_output)
+	add_child(clipper_output_dialog)
+	update_clipper_summary()
+
+func style_clipper_window(window: Window) -> void:
+	var window_style:=StyleBoxFlat.new()
+	window_style.bg_color=Color("151a22")
+	window_style.border_color=Color("b97947")
+	window_style.set_border_width_all(2)
+	window_style.set_corner_radius_all(7)
+	window.add_theme_stylebox_override("embedded_border",window_style)
+	window.add_theme_stylebox_override("embedded_focused",window_style)
+	window.add_theme_stylebox_override("embedded_unfocused",window_style)
+
+func update_clipper_summary() -> void:
+	if clipper_summary_label==null:
+		return
+	var clip_count:=clip_count_picker.get_item_id(clip_count_picker.selected) if clip_count_picker!=null else 3
+	var clip_duration:=clip_duration_picker.get_item_id(clip_duration_picker.selected) if clip_duration_picker!=null else 30
+	var selected_languages:=PackedStringArray()
+	if clip_language_es!=null and clip_language_es.button_pressed:
+		selected_languages.append("español")
+	if clip_language_en!=null and clip_language_en.button_pressed:
+		selected_languages.append("inglés")
+	var output_path:=clipper_selected_output_directory if not clipper_selected_output_directory.is_empty() else (clipper_output_directory if not clipper_output_directory.is_empty() else "outputs/projects dentro de Pixel Agents")
+	var clip_quantity: String="1 clip" if clip_count==1 else "%d clips" % clip_count
+	var clip_verb: String="Se generará" if clip_count==1 else "Se generarán"
+	clipper_summary_label.text="%s %s de %d segundos · %s.\nCada clip tendrá subtítulos en el idioma elegido.\nSe guardarán en:\n%s" % [clip_verb,clip_quantity,clip_duration,", ".join(selected_languages) if not selected_languages.is_empty() else "elige al menos un idioma",output_path]
+	if clipper_generate_button!=null:
+		clipper_generate_button.disabled=clipper_source_path.is_empty() or selected_languages.is_empty()
+
+func import_clipper_source(path: String) -> void:
+	clipper_file_dialog.hide()
+	var extension:=path.get_extension().to_lower()
+	if not ["mp4","mov","mkv","webm","avi","m4v"].has(extension):
+		show_clip_notice("Formato no admitido. Elige MP4, MOV, MKV, WEBM, AVI o M4V.")
+		return
+	if clipper_source_directory.is_empty():
+		show_clip_notice("No se pudo obtener la carpeta de vídeos del proyecto. Actualiza la lista de Clipper.")
+		return
+	var source:=FileAccess.open(path,FileAccess.READ)
+	if source==null or source.get_length()>1500000000:
+		show_clip_notice("No se pudo leer el vídeo o supera el límite de 1,5 GB.")
+		return
+	var source_size:=source.get_length()
+	var normalized_source:=path.replace("\\","/").to_lower()
+	var authorized_path:=clipper_source_directory.path_join(path.get_file())
+	var normalized_authorized:=authorized_path.replace("\\","/").to_lower()
+	if normalized_source==normalized_authorized:
+		source.close()
+		clipper_source_path=path
+		clip_source_label.text=path.get_file()+" · ya está en la carpeta del proyecto"
+		clip_folder_label.text="Vídeo listo para procesar: "+path.get_file()
+		show_clip_notice("Vídeo seleccionado. No hace falta copiarlo de nuevo.")
+		update_clipper_summary()
+		return
+	var destination_name:=path.get_file()
+	var destination_path:=clipper_source_directory.path_join(destination_name)
+	var copy_index:=2
+	while FileAccess.file_exists(destination_path):
+		destination_name=path.get_basename().get_file()+"_"+str(copy_index)+"."+extension
+		destination_path=clipper_source_directory.path_join(destination_name)
+		copy_index+=1
+	var destination:=FileAccess.open(destination_path,FileAccess.WRITE)
+	if destination==null:
+		show_clip_notice("No se pudo copiar a la carpeta autorizada: "+clipper_source_directory)
+		return
+	var copied_bytes:=0
+	while source.get_position()<source_size:
+		var chunk:=source.get_buffer(mini(1048576,source_size-source.get_position()))
+		if chunk.is_empty(): break
+		destination.store_buffer(chunk)
+		copied_bytes+=chunk.size()
+	var written_size:=destination.get_length()
+	source.close()
+	destination.close()
+	if copied_bytes!=source_size or written_size!=source_size:
+		DirAccess.remove_absolute(destination_path)
+		show_clip_notice("La copia del vídeo quedó incompleta. Inténtalo de nuevo.")
+		return
+	clipper_source_path=destination_path
+	clip_source_label.text=path.get_file()
+	clip_folder_label.text="Vídeo listo para procesar: "+path.get_file()
+	show_clip_notice("Vídeo copiado y listo para procesar.")
+	update_clipper_summary()
+
+func open_clipper_output() -> void:
+	if not clipper_selected_output_directory.is_empty():
+		clipper_output_dialog.current_dir=clipper_selected_output_directory
+	clipper_output_dialog.popup_centered_ratio(0.62)
+
+func set_clipper_output(path: String) -> void:
+	clipper_selected_output_directory=path
+	update_clipper_summary()
+	show_clip_notice("Los clips se guardarán en: "+path)
+
+func reset_clipper_output() -> void:
+	clipper_selected_output_directory=clipper_output_directory
+	update_clipper_summary()
+
+func show_clip_notice(message: String) -> void:
+	if phase_label!=null: phase_label.text=message
+
+func update_contextual_actions() -> void:
+	if chat_quick_actions==null: return
+	for child in chat_quick_actions.get_children():
+		chat_quick_actions.remove_child(child)
+		child.queue_free()
+	var actions: Array[Dictionary]=[]
+	match selected_agent_id:
+		"news": actions=[{"label":"⌕ Investigar", "call":Callable(self,"show_workflow_section").bind("scout")},{"label":"✎ Crear guion", "call":Callable(self,"show_advanced_task")}]
+		"presenter": actions=[{"label":"✂ Configurar clips", "call":Callable(self,"open_clipper_settings")}]
+		"publisher": actions=[{"label":"↗ Preparar publicación", "call":Callable(self,"show_workflow_section").bind("publisher")},{"label":"▣ Biblioteca", "call":Callable(self,"open_clip_library")}]
+		"programmer": actions=[{"label":"⌘ Proponer cambio", "call":Callable(self,"show_advanced_task")},{"label":"✓ Revisar propuesta", "call":Callable(self,"review_programmer_proposal")}]
+		_: actions=[{"label":"✎ Crear contenido", "call":Callable(self,"show_advanced_task")},{"label":"◌ Hablar", "call":Callable(self,"focus_chat_input")}]
+	for action in actions:
+		var button:=Button.new()
+		button.text=str(action.label)
+		button.pressed.connect(action.call)
+		chat_quick_actions.add_child(button)
+
+func open_clipper_source() -> void:
+	if clipper_source_directory.is_empty():
+		clipper_settings_pending=true
+		request_local_videos()
+		show_clip_notice("Preparando las carpetas de Clipper…")
+		return
+	clipper_file_dialog.popup_centered_ratio(0.62)
+
+func open_clipper_settings() -> void:
+	if clipper_source_directory.is_empty():
+		clipper_settings_pending=true
+		request_local_videos()
+		show_clip_notice("Preparando Clipper…")
+		return
+	if not clipper_source_path.is_empty() and FileAccess.file_exists(clipper_source_path):
+		clip_source_label.text=clipper_source_path.get_file()+" · listo para procesar"
+	update_clipper_summary()
+	clipper_dialog.popup_centered(Vector2i(800,620))
+
+func open_clipper_results() -> void:
+	if clipper_results_directory.is_empty():
+		show_clip_notice("Todavía no hay resultados. Genera clips primero.")
+		return
+	if not DirAccess.dir_exists_absolute(clipper_results_directory):
+		show_clip_notice("No encuentro la última carpeta de resultados: "+clipper_results_directory)
+		return
+	OS.shell_open(clipper_results_directory)
+
+func open_clip_library() -> void:
+	show_workflow_section("publisher")
+	request_publisher_clips()
+
+func review_programmer_proposal() -> void:
+	if apply_code_button!=null and apply_code_button.visible: ask_apply_code_proposal()
+	else: show_advanced_task()
+
+func focus_chat_input() -> void:
+	if chat_input!=null: chat_input.grab_focus()
 
 func build_agent_manager(hud: Control) -> void:
 	roster_panel=PanelContainer.new()
@@ -1995,7 +2344,7 @@ func build_agent_manager(hud: Control) -> void:
 	close_button.pressed.connect(func()->void: roster_panel.hide())
 	header.add_child(close_button)
 	roster_status_label=Label.new()
-	roster_status_label.text="Empieza con 3 agentes. Puedes activar hasta 6."
+	roster_status_label.text="Plan FREE · Scout, Clipper y Publisher están incluidos."
 	roster_status_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	roster_status_label.add_theme_font_size_override("font_size",10)
 	roster_status_label.add_theme_color_override("font_color",Color("9db2c5"))
@@ -2065,7 +2414,7 @@ func _on_roster_response(result: int,response_code: int,_headers: PackedStringAr
 	elif requested_agent!="":
 		roster_status_label.text="Agente añadido al equipo." if requested_active else "Agente retirado del equipo."
 	else:
-		roster_status_label.text="Empieza con tres agentes. Puedes activar hasta seis."
+		roster_status_label.text="Equipo FREE · Scout, Clipper y Publisher están incluidos."
 
 func set_agent_active(agent: Dictionary, active: bool) -> void:
 	if bool(agent.get("active",true))==active:
@@ -2129,7 +2478,16 @@ func configure_agent_profile(agent: Dictionary, profile: Dictionary) -> void:
 		activity_label.text=agent_name.to_upper()+" · DISPONIBLE\nSin tarea activa"
 
 func apply_agent_roster(roster: Array) -> void:
-	roster_entries=roster.duplicate(true)
+	roster_entries=[]
+	for profile in roster:
+		if typeof(profile)!=TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary=profile.duplicate(true)
+		var profile_id:=str(entry.get("id",""))
+		if FREE_TEAM_AGENT_DEFAULTS.has(profile_id):
+			entry["name"]=FREE_TEAM_AGENT_DEFAULTS[profile_id]["name"]
+			entry["role"]=FREE_TEAM_AGENT_DEFAULTS[profile_id]["role"]
+		roster_entries.append(entry)
 	var active_lookup: Dictionary={}
 	for item in roster_entries:
 		if typeof(item)==TYPE_DICTIONARY:
@@ -2212,64 +2570,65 @@ func rebuild_agent_manager() -> void:
 	for child in roster_list.get_children():
 		child.queue_free()
 	var active_count:=0
+	var free_entries: Dictionary={}
 	for item in roster_entries:
-		if typeof(item)==TYPE_DICTIONARY and bool(item.get("active",false)): active_count+=1
+		if typeof(item)==TYPE_DICTIONARY and FREE_TEAM_AGENT_IDS.has(str(item.get("id",""))):
+			free_entries[str(item.get("id",""))]=item
+			if bool(item.get("active",false)):
+				active_count+=1
 	var subheading:=Label.new()
-	subheading.text="ACTIVOS · "+str(active_count)+" DE 6"
+	subheading.text="PLAN FREE · %d AGENTES · ACTIVOS %d/3" % [FREE_TEAM_AGENT_IDS.size(),active_count]
 	subheading.add_theme_font_size_override("font_size",10)
 	subheading.add_theme_color_override("font_color",Color("b5bfc2"))
 	roster_list.add_child(subheading)
-	for item in roster_entries:
-		if typeof(item)!=TYPE_DICTIONARY:
-			continue
-		var agent_id:=str(item.get("id",""))
+	for agent_id in FREE_TEAM_AGENT_IDS:
+		var fallback: Dictionary=FREE_TEAM_AGENT_DEFAULTS[agent_id]
+		var item: Dictionary=free_entries.get(agent_id,{"id":agent_id,"name":fallback["name"],"role":fallback["role"],"active":false})
 		var spec:=get_agent_spec(agent_id)
 		var active:=bool(item.get("active",false))
-		var custom:=bool(item.get("custom",false))
 		var row:=HBoxContainer.new()
-		row.add_theme_constant_override("separation",5)
+		row.add_theme_constant_override("separation",4)
 		var name_label:=Label.new()
-		var display_name:=str(spec.get("name",item.get("name",agent_id))) if not custom else str(item.get("name",agent_id))
-		var display_role:=str(spec.get("role",item.get("role","AGENTE"))) if not custom else str(item.get("role","AGENTE"))
-		name_label.text=display_name+"  ·  "+display_role.capitalize()
+		var display_name:=str(item.get("name",spec.get("name",fallback["name"])))
+		var display_role:=str(item.get("role",spec.get("role",fallback["role"])))
+		name_label.text=display_name+" · "+display_role
 		name_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		name_label.add_theme_font_size_override("font_size",11)
 		row.add_child(name_label)
+		var select_button:=Button.new()
+		select_button.text="Ver"
+		select_button.tooltip_text="Seleccionar "+display_name+" · "+display_role
+		select_button.disabled=not active
+		select_button.pressed.connect(select_team_agent.bind(agent_id))
+		row.add_child(select_button)
 		var toggle:=Button.new()
-		toggle.text="Quitar" if active else "Añadir"
-		toggle.disabled=(active and active_count<=1) or (not active and active_count>=6)
+		toggle.text="Quitar" if active else "Activar"
+		toggle.disabled=not free_entries.has(agent_id) or (active and active_count<=1) or (not active and active_count>=FREE_TEAM_AGENT_IDS.size())
 		toggle.pressed.connect(change_agent_roster.bind(agent_id,not active))
 		row.add_child(toggle)
-		if custom and not active:
-			var delete_button:=Button.new()
-			delete_button.text="Eliminar"
-			delete_button.pressed.connect(delete_custom_agent.bind(agent_id))
-			row.add_child(delete_button)
 		roster_list.add_child(row)
-	var divider:=HSeparator.new()
-	roster_list.add_child(divider)
-	var create_toggle:=Button.new()
-	create_toggle.text="− Ocultar creación" if custom_agent_form_open else "+ Crear agente personalizado"
-	create_toggle.pressed.connect(toggle_custom_agent_form)
-	roster_list.add_child(create_toggle)
-	if not custom_agent_form_open:
-		return
-	custom_name_input=LineEdit.new()
-	custom_name_input.placeholder_text="Nombre"
-	roster_list.add_child(custom_name_input)
-	custom_role_input=LineEdit.new()
-	custom_role_input.placeholder_text="Especialidad"
-	roster_list.add_child(custom_role_input)
-	custom_instructions_input=TextEdit.new()
-	custom_instructions_input.placeholder_text="Qué debe hacer y qué límites debe respetar"
-	custom_instructions_input.custom_minimum_size=Vector2(0,68)
-	custom_instructions_input.wrap_mode=TextEdit.LINE_WRAPPING_BOUNDARY
-	roster_list.add_child(custom_instructions_input)
-	custom_create_button=Button.new()
-	custom_create_button.text="Añadir agente"
-	custom_create_button.disabled=active_count>=6
-	custom_create_button.pressed.connect(create_custom_agent)
-	roster_list.add_child(custom_create_button)
+	var locked_card:=PanelContainer.new()
+	var locked_style:=StyleBoxFlat.new()
+	locked_style.bg_color=Color("182331",0.8)
+	locked_style.border_color=Color("526170")
+	locked_style.set_border_width_all(1)
+	locked_style.set_corner_radius_all(5)
+	locked_style.content_margin_left=8
+	locked_style.content_margin_right=8
+	locked_style.content_margin_top=7
+	locked_style.content_margin_bottom=7
+	locked_card.add_theme_stylebox_override("panel",locked_style)
+	roster_list.add_child(locked_card)
+	var locked_label:=Label.new()
+	locked_label.text="🔒 MÁS AGENTES · PRO\nMás plazas y agentes personalizados estarán disponibles próximamente."
+	locked_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	locked_label.add_theme_font_size_override("font_size",10)
+	locked_label.add_theme_color_override("font_color",Color("aab6c1"))
+	locked_card.add_child(locked_label)
+
+func select_team_agent(agent_id: String) -> void:
+	set_selected_agent(agent_id)
+	roster_panel.hide()
 
 func render_chat_history() -> void:
 	if chat_transcript==null:
@@ -2415,6 +2774,7 @@ func update_selected_agent_card() -> void:
 		var chat_title: Label=chat_panel.get_child(0).get_child(0)
 		chat_title.text="HABLA CON "+agent_name.to_upper()+" · "+str(spec.get("role","AGENTE"))
 		chat_input.placeholder_text="Escribe a "+agent_name+"…"
+	update_contextual_actions()
 	render_chat_history()
 	status_label.add_theme_color_override("font_color",Color("66b7ff") if selected_mode in ["working","to-desk"] else Color("ff716b") if selected_mode=="error" else Color("f2cf78") if selected_mode in ["on-break","break-travel"] else Color("8ddd91"))
 	var api_task:=str(latest_api_data.get("task",""))
@@ -2454,6 +2814,7 @@ func update_agent_activity(activity_list: Array) -> void:
 				if task_id!="" and task_id!=str(actor.get("last_notification_task_id","")):
 					var notice: String="ha terminado. El resultado está en Avanzado."
 					if agent_id=="publisher": notice="ha preparado un borrador para revisión en Producción."
+					if agent_id=="presenter": notice="Clips listos. Pulsa Ver clips para revisarlos."
 					show_agent_notification(actor,notice)
 					actor["last_notification_task_id"]=task_id
 			elif activity_status=="error":
@@ -2476,7 +2837,8 @@ func update_agent_activity(activity_list: Array) -> void:
 			task_text=task_text.substr(0,79)+"…"
 		if task_text.is_empty():
 			task_text="Sin tarea activa"
-		activity_label.text=str(item.get("name",agent_id)).to_upper()+" · "+state_text+"\n"+task_text
+		var activity_name:=agent_display_name(agent_id)
+		activity_label.text=activity_name.to_upper()+" · "+state_text+"\n"+task_text
 		activity_label.add_theme_color_override("font_color",Color("66b7ff") if activity_status=="working" else Color("8ddd91") if activity_status=="done" else Color("ff8171") if activity_status=="error" else Color("b5bfc2"))
 
 func show_connection_error() -> void:
@@ -2509,7 +2871,7 @@ func start_backend() -> void:
 		return
 	backend_start_attempted=true
 	backend_retry_deadline=Time.get_ticks_msec()+15000
-	OS.set_environment("PIXEL_AGENTS_PORT","8766")
+	OS.set_environment("PIXEL_AGENTS_PORT","8767")
 	var bundled_script:=FileAccess.open("res://backend/office.py",FileAccess.READ)
 	if bundled_script==null:
 		show_connection_error()
@@ -2586,6 +2948,10 @@ func _on_status_response(result: int, response_code: int, _headers: PackedString
 	if typeof(parsed) != TYPE_DICTIONARY:
 		show_connection_error()
 		return
+	if not startup_chat_clear_complete:
+		if not startup_chat_clear_requested:
+			request_startup_chat_clear()
+		return
 	connection_label.text="API LOCAL · CONECTADA"
 	connection_label.add_theme_color_override("font_color",Color("8ddd91"))
 	apply_real_status(parsed)
@@ -2598,17 +2964,50 @@ func _on_status_response(result: int, response_code: int, _headers: PackedString
 		roster_bootstrap_requested=true
 		request_agent_roster()
 
+func request_startup_chat_clear() -> void:
+	startup_chat_clear_requested=true
+	var clear_request:=HTTPRequest.new()
+	clear_request.timeout=8.0
+	add_child(clear_request)
+	clear_request.request_completed.connect(_on_startup_chat_clear_completed.bind(clear_request))
+	var headers:=PackedStringArray(["Content-Type: application/json"])
+	var err:=clear_request.request(API_URL.replace("/api/status","/api/chat/clear"),headers,HTTPClient.METHOD_POST,"{}")
+	if err!=OK:
+		clear_request.queue_free()
+		startup_chat_clear_requested=false
+
+func _on_startup_chat_clear_completed(result: int,response_code: int,_headers: PackedStringArray,_body: PackedByteArray,request_node: HTTPRequest) -> void:
+	if is_instance_valid(request_node): request_node.queue_free()
+	startup_chat_clear_complete=true
+	latest_api_data["chat_history"]={}
+	chat_rendered_signature=""
+	if chat_transcript!=null: chat_transcript.clear()
+	if result!=HTTPRequest.RESULT_SUCCESS or response_code<200 or response_code>=300:
+		chat_hint.text="Chat nuevo. El servidor no pudo borrar el historial anterior."
+	request_status()
+
 func apply_real_status(data: Dictionary) -> void:
 	latest_api_data=data.duplicate(true)
 	update_agent_activity(data.get("agent_activity",[]))
 	render_task_history(data.get("task_history",[]))
 	var phase := str(data.get("phase",""))
 	var api_status := str(data.get("status","idle"))
+	update_clipper_progress(data)
 	if str(data.get("agent_id",""))=="presenter" and phase.begins_with("Clipper ·") and api_status=="done":
 		var completed_clip_task:=str(data.get("task_id",""))
 		if not completed_clip_task.is_empty() and completed_clip_task!=publisher_clips_loaded_for_task:
 			publisher_clips_loaded_for_task=completed_clip_task
 			request_publisher_clips()
+		clipper_results_directory=str(data.get("script_path",""))
+		clip_folder_label.text="Clips listos. Carpeta:\n"+clipper_results_directory
+		if completed_clip_task!="" and completed_clip_task!=clipper_preview_task_id:
+			clipper_preview_task_id=completed_clip_task
+			load_clipper_previews(clipper_results_directory)
+			if right_tabs!=null: right_tabs.current_tab=0
+		if clipper_open_results_button!=null:
+			clipper_open_results_button.disabled=clipper_results_directory.is_empty()
+	elif str(data.get("agent_id",""))=="presenter" and phase.begins_with("Clipper ·") and api_status=="error":
+		clip_folder_label.text="Clipper no pudo terminar: "+str(data.get("error","revisa el detalle de la tarea"))
 	phase_label.text = phase if phase!="" else "Listo · Ollama local"
 	service_status_label.text="Producción activa · "+agent_display_name(str(data.get("agent_id","bitcoin"))) if api_status=="working" else "Selecciona un agente"
 	var scout_phase:=str(data.get("agent_id",""))=="news" and phase.begins_with("Scout ·")
@@ -2639,6 +3038,93 @@ func apply_real_status(data: Dictionary) -> void:
 	current_agent_id=agent_id
 	current_status=status
 	update_selected_agent_card()
+
+func update_clipper_progress(data: Dictionary) -> void:
+	if clipper_progress_section==null or clipper_progress_bar==null:
+		return
+	var active_clipper:=str(data.get("agent_id",""))=="presenter" and str(data.get("phase","" )).begins_with("Clipper ·") and str(data.get("status",""))=="working"
+	if not active_clipper:
+		clipper_progress_section.hide()
+		if str(data.get("status",""))!="working":
+			clipper_progress_task_id=""
+		return
+	var task_id:=str(data.get("task_id",""))
+	if task_id!=clipper_progress_task_id:
+		clipper_progress_task_id=task_id
+		clipper_progress_started_msec=Time.get_ticks_msec()
+		if right_tabs!=null:
+			right_tabs.current_tab=0
+	var elapsed:=maxi(0,int((Time.get_ticks_msec()-clipper_progress_started_msec)/1000))
+	var estimate:=maxi(60,int(data.get("estimated_duration_seconds",300)))
+	var server_progress:=clampi(int(data.get("progress_percent",0)),0,99)
+	var elapsed_progress:=mini(95,int(float(elapsed)*95.0/float(estimate)))
+	clipper_progress_bar.value=maxi(server_progress,elapsed_progress)
+	var phase_text:=str(data.get("phase","Clipper en curso")).replace("Clipper · ","")
+	var remaining:=estimate-elapsed
+	var remaining_text:="estimación superada" if remaining<=0 else "~%s restantes" % _format_elapsed_time(remaining)
+	clipper_progress_label.text="%s\n%s transcurridos · %s" % [phase_text,_format_elapsed_time(elapsed),remaining_text]
+	clipper_progress_section.show()
+
+func _format_elapsed_time(seconds: int) -> String:
+	var hours:=int(seconds/3600)
+	var minutes:=int((seconds%3600)/60)
+	var remaining_seconds:=seconds%60
+	return "%d:%02d:%02d" % [hours,minutes,remaining_seconds] if hours>0 else "%02d:%02d" % [minutes,remaining_seconds]
+
+func load_clipper_previews(run_directory: String) -> void:
+	if clip_preview_section==null or clip_preview_row==null:
+		return
+	for child in clip_preview_row.get_children():
+		clip_preview_row.remove_child(child)
+		child.queue_free()
+	var languages: Array=[]
+	var manifest_path:=run_directory.path_join("manifest.json")
+	if FileAccess.file_exists(manifest_path):
+		var manifest_file:=FileAccess.open(manifest_path,FileAccess.READ)
+		if manifest_file!=null:
+			var manifest: Variant=JSON.parse_string(manifest_file.get_as_text())
+			if typeof(manifest)==TYPE_DICTIONARY and typeof(manifest.get("target_languages",[]))==TYPE_ARRAY:
+				languages=manifest.get("target_languages",[])
+	if languages.is_empty():
+		languages=["es","en"]
+	var language:=str(languages[0])
+	var loaded_count:=0
+	for index in range(1,4):
+		var preview_path:=run_directory.path_join("preview_%02d.jpg" % index)
+		if not FileAccess.file_exists(preview_path):
+			continue
+		var preview_image:=Image.new()
+		if preview_image.load(preview_path)!=OK:
+			continue
+		var preview_texture:=ImageTexture.create_from_image(preview_image)
+		var clip_path:=run_directory.path_join("clip_%02d_%s.mp4" % [index,language])
+		if not FileAccess.file_exists(clip_path):
+			continue
+		var card:=VBoxContainer.new()
+		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		card.add_theme_constant_override("separation",3)
+		var preview_button:=TextureButton.new()
+		preview_button.custom_minimum_size=Vector2(135,190)
+		preview_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		preview_button.ignore_texture_size=true
+		preview_button.stretch_mode=TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+		preview_button.texture_normal=preview_texture
+		preview_button.texture_hover=preview_texture
+		preview_button.pressed.connect(_open_clipper_preview.bind(clip_path))
+		card.add_child(preview_button)
+		var clip_label:=Label.new()
+		clip_label.text="CLIP %d" % index
+		clip_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		clip_label.add_theme_font_size_override("font_size",9)
+		clip_label.add_theme_color_override("font_color",Color("b5bfc2"))
+		card.add_child(clip_label)
+		clip_preview_row.add_child(card)
+		loaded_count+=1
+	clip_preview_section.visible=loaded_count>0
+
+func _open_clipper_preview(path: String) -> void:
+	if FileAccess.file_exists(path):
+		OS.shell_open(path)
 
 func render_task_history(history: Array) -> void:
 	if task_history_label==null:
@@ -2747,8 +3233,10 @@ func request_local_videos() -> void:
 	if request_error!=OK:
 		local_videos_request.queue_free()
 		local_videos_request=null
+		clipper_settings_pending=false
 		if clip_folder_label!=null:
 			clip_folder_label.text="No se pudo consultar la carpeta local."
+		show_clip_notice("No se pudo conectar con la carpeta de vídeos de Clipper.")
 
 func _on_local_videos_response(result: int,response_code: int,_headers: PackedStringArray,body: PackedByteArray,request_node: HTTPRequest) -> void:
 	if local_videos_request==request_node:
@@ -2759,24 +3247,44 @@ func _on_local_videos_response(result: int,response_code: int,_headers: PackedSt
 	if result!=HTTPRequest.RESULT_SUCCESS or response_code!=200 or typeof(parsed)!=TYPE_DICTIONARY:
 		if clip_folder_label!=null:
 			clip_folder_label.text=str(parsed.get("error","No se pudo listar la carpeta local.")) if typeof(parsed)==TYPE_DICTIONARY else "No se pudo listar la carpeta local."
+		clipper_settings_pending=false
+		show_clip_notice(str(parsed.get("error","No se pudieron preparar las carpetas de Clipper.")) if typeof(parsed)==TYPE_DICTIONARY else "No se pudieron preparar las carpetas de Clipper.")
 		return
-	clip_video_picker.clear()
-	for item in parsed.get("videos",[]):
-		clip_video_picker.add_item(str(item.get("name","")))
-	clip_folder_label.text="Vídeos: "+str(parsed.get("directory","")) if clip_video_picker.item_count==0 else "%d archivo(s) autorizado(s)" % clip_video_picker.item_count
+	clipper_source_directory=str(parsed.get("directory",""))
+	clipper_output_directory=clipper_source_directory.get_base_dir().get_base_dir().path_join("outputs").path_join("projects")
+	if clipper_selected_output_directory.is_empty():
+		clipper_selected_output_directory=clipper_output_directory
+	var videos: Array=[]
+	var videos_value: Variant=parsed.get("videos",[])
+	if typeof(videos_value)==TYPE_ARRAY:
+		videos=videos_value
+	var video_count: int=videos.size()
+	clip_folder_label.text="%d vídeo(s) local(es)\nEntrada: %s\nSalida: %s" % [video_count,clipper_source_directory,clipper_output_directory]
 	if not bool(parsed.get("tools_available",false)):
 		clip_folder_label.text+="\nFaltan herramientas: ejecuta scripts/install-media-tools.ps1"
+	update_clipper_summary()
+	if clipper_settings_pending:
+		clipper_settings_pending=false
+		clipper_dialog.popup_centered(Vector2i(800,620))
 
 func start_clipper() -> void:
-	if clip_video_picker==null or clip_video_picker.item_count==0 or clip_video_picker.selected<0:
-		phase_label.text="Copia un vídeo autorizado en la carpeta indicada y pulsa Actualizar vídeos locales."
+	if clipper_source_path.is_empty():
+		show_clip_notice("Elige primero un vídeo del PC.")
 		return
 	var languages: Array[String]=[]
-	for token in clip_languages_input.text.to_lower().split(",",false):
-		var language:=token.strip_edges()
-		if not language.is_empty() and not languages.has(language):
-			languages.append(language)
-	post_action("/api/clipper/process",{"filename":clip_video_picker.get_item_text(clip_video_picker.selected),"languages":languages})
+	if clip_language_es!=null and clip_language_es.button_pressed:
+		languages.append("es")
+	if clip_language_en!=null and clip_language_en.button_pressed:
+		languages.append("en")
+	if languages.is_empty():
+		show_clip_notice("Selecciona al menos un idioma para los subtítulos.")
+		return
+	var clip_count:=clip_count_picker.get_item_id(clip_count_picker.selected) if clip_count_picker!=null else 1
+	var clip_duration:=clip_duration_picker.get_item_id(clip_duration_picker.selected) if clip_duration_picker!=null else 30
+	clipper_dialog.hide()
+	clip_folder_label.text="Procesando %d momentos de %d segundos…" % [clip_count,clip_duration]
+	show_clip_notice("Clipper está creando hasta %d momentos de %d segundos. La salida será: %s" % [clip_count,clip_duration,clipper_output_directory])
+	post_action("/api/clipper/process",{"filename":clipper_source_path.get_file(),"languages":languages,"clip_count":clip_count,"clip_duration_seconds":clip_duration,"output_directory":clipper_selected_output_directory if not clipper_selected_output_directory.is_empty() else clipper_output_directory})
 
 func request_publisher_clips() -> void:
 	if publisher_clips_request!=null:

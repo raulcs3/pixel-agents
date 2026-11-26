@@ -25,6 +25,32 @@ func run_ui_smoke_test() -> void:
 	if roster_button.text != "MI EQUIPO · 3/3  ▾":
 		fail("El botón superior no muestra el contador del plan FREE.")
 		return
+	var demo_roster: Array = [
+		{"id":"bitcoin", "name":"Bitcoin", "role":"Analista Bitcoin", "active":false},
+		{"id":"altcoins", "name":"Altcoins", "role":"Analista de Altcoins", "active":false},
+		{"id":"news", "name":"Nia", "role":"Noticias", "active":true},
+		{"id":"opportunities", "name":"Oportunidades", "role":"Analista de Oportunidades", "active":false},
+		{"id":"presenter", "name":"Luz", "role":"Presentador", "active":true},
+		{"id":"publisher", "name":"Publisher", "role":"Publisher", "active":true},
+		{"id":"programmer", "name":"Programador", "role":"Programador", "active":false},
+	]
+	app.call("apply_agent_roster", demo_roster)
+	await process_frame
+	var roster_text: String = collect_control_text(app.get("roster_list"))
+	if not roster_text.contains("Nexa · Scout") or not roster_text.contains("Milo · Clipper") or not roster_text.contains("Zenith · Publisher"):
+		fail("El gestor no mostró los tres agentes FREE con sus nombres nuevos.")
+		return
+	if roster_text.contains("Bitcoin") or roster_text.contains("Programador") or not roster_text.contains("MÁS AGENTES · PRO"):
+		fail("El gestor mostró perfiles extra sin bloquearlos para el plan FREE.")
+		return
+	if (app.get("roster_list") as VBoxContainer).get_child_count() != 5:
+		fail("El gestor debe contener tres agentes y una sola tarjeta PRO bloqueada.")
+		return
+	for expected in [{"id":"news", "name":"Nexa", "role":"Scout"}, {"id":"presenter", "name":"Milo", "role":"Clipper"}, {"id":"publisher", "name":"Zenith", "role":"Publisher"}]:
+		var profile: Dictionary=app.call("get_agent_spec",str(expected["id"]))
+		if profile.get("name","")!=expected["name"] or profile.get("role","")!=expected["role"].to_upper():
+			fail("El perfil funcional %s no quedó sincronizado con el nombre y especialidad." % str(expected["id"]))
+			return
 	for spec in appearance_specs:
 		for property in ["appearance_id", "skin", "hair", "shirt", "pants", "accent", "style"]:
 			if not spec.has(property):
@@ -101,7 +127,7 @@ func run_ui_smoke_test() -> void:
 		return
 	welcome.hide()
 	app.get("settings_overlay").hide()
-	print("UI_SMOKE_OK · saludos por agente · nueve ajustes · acciones · modo inmersivo · cuatro tamaños · guía")
+	print("UI_SMOKE_OK · equipo FREE · nombres normalizados · saludos · nueve ajustes · acciones · cuatro tamaños · guía")
 	app.queue_free()
 	await process_frame
 	quit(0)
@@ -109,3 +135,13 @@ func run_ui_smoke_test() -> void:
 func fail(message: String) -> void:
 	push_error(message)
 	quit(1)
+
+func collect_control_text(node: Node) -> String:
+	var collected: String = ""
+	if node is Label:
+		collected += (node as Label).text + "\n"
+	elif node is Button:
+		collected += (node as Button).text + "\n"
+	for child in node.get_children():
+		collected += collect_control_text(child)
+	return collected

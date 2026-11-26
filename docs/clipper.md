@@ -10,13 +10,13 @@ Clipper recibe vídeos locales que el usuario tiene derecho a procesar. No desca
 
 ## Uso
 
-En el panel Clipper, actualiza la lista de vídeos, elige uno, escribe `es,en` (o un idioma) y pulsa «Crear clips para revisar». El primer perfil usa a Luz/Presentador. La tarea y sus fases aparecen en el historial de la oficina.
+Selecciona a Milo · Clipper y pulsa **Configurar y crear clips** en Producción (o **Configurar clips** en las acciones del agente). La ventana guía en orden: seleccionar vídeo, elegir hasta 3 momentos distintos y su duración de 15, 20 o 30 segundos, y seleccionar subtítulos en español o inglés. **Generar clips** queda disponible cuando hay vídeo e idioma seleccionados. Un vídeo externo se copia a `inputs/authorized_videos`; si ya está en esa carpeta, se procesa sin crear un duplicado.
 
-Los resultados quedan en `outputs/projects/<vídeo>/<fecha>/<id>/`: MP4 vertical, SRT, transcripción JSON y manifiesto. El manifiesto informa el encoder utilizado. FFmpeg prueba NVIDIA NVENC y recurre a x264 si no está disponible.
+La salida se guarda automáticamente en `outputs/projects/<vídeo>/<fecha>/<id>/`; no se pide elegir carpeta en esta versión. Se crea un MP4 vertical y un SRT por momento e idioma, además de la transcripción JSON y el manifiesto. Al terminar, Producción muestra la ruta exacta y habilita **Abrir última carpeta de clips**. El manifiesto informa el encoder utilizado. FFmpeg prueba NVIDIA NVENC y recurre a x264 si no está disponible.
 
 ## Alcance comprobado y límites
 
-El flujo completo se ejecutó desde el `.exe` con el clip sintético `inputs/authorized_videos/pixel-agents-synthetic-test.mp4`, generando clips en español e inglés. El procesamiento admite vídeos de hasta 30 minutos y 1,5 GB. La selección del intervalo es heurística por densidad de voz; el encuadre es un recorte central 9:16, sin seguimiento de caras. Los subtítulos son estáticos, no resaltan palabras. Solo se admiten `es` y `en`, y la traducción depende de Ollama. Revisa transcripción, traducción, licencia y derechos antes de usar o publicar los archivos.
+El procesamiento admite vídeos de hasta 30 minutos y 1,5 GB. La selección de momentos es heurística por densidad de voz; el encuadre es un recorte central 9:16, sin seguimiento de caras. Los subtítulos son estáticos, no resaltan palabras. Solo se admiten `es` y `en`, y la traducción depende de Ollama. El selector de YouTube aún no está conectado. Revisa transcripción, traducción, licencia y derechos antes de usar o publicar los archivos.
 
 Publisher y la publicación a redes no están implementados. El resultado se entrega para revisión local; el ejecutable no publica automáticamente.
 

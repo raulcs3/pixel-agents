@@ -16,6 +16,7 @@ import json
 import os
 import hashlib
 import shutil
+import random
 from datetime import timezone
 from uuid import uuid4
 
@@ -77,7 +78,7 @@ AGENTS = {
         ),
     },
     "news": {
-        "name": "Scout",
+        "name": "Nexa",
         "role": "Scout",
         "system": (
             "Eres el agente de noticias cripto. Resume y contextualiza las fuentes incluidas "
@@ -96,7 +97,7 @@ AGENTS = {
         ),
     },
     "presenter": {
-        "name": "Clipper",
+        "name": "Milo",
         "role": "Clipper",
         "system": (
             "Eres el agente de presentación de contenido cripto. Convierte las notas de la tarea "
@@ -105,7 +106,7 @@ AGENTS = {
         ),
     },
     "publisher": {
-        "name": "Publisher",
+        "name": "Zenith",
         "role": "Publisher",
         "system": (
             "Eres Publisher, un editor de metadatos para clips. Crea títulos claros, descripciones fieles "
@@ -131,6 +132,8 @@ state = {
     "result": "",
     "error": "",
     "phase": "",
+    "progress_percent": 0,
+    "estimated_duration_seconds": 0,
     "sources": [],
     "script_path": "",
     "task_id": "",
@@ -556,17 +559,25 @@ load_publisher_queue()
 
 
 def list_publisher_clips() -> list[dict[str, object]]:
-    if not CLIP_OUTPUT_DIR.is_dir():
-        return []
-    root = CLIP_OUTPUT_DIR.resolve()
     clips: list[dict[str, object]] = []
-    for path in CLIP_OUTPUT_DIR.rglob("*.mp4"):
+    candidates: set[Path] = set()
+    if CLIP_OUTPUT_DIR.is_dir():
+        candidates.update(CLIP_OUTPUT_DIR.rglob("*.mp4"))
+    # Also list custom output folders recorded by successful Clipper tasks.
+    with state_lock:
+        recorded_files = [str(file) for record in task_history for file in record.get("files", []) if isinstance(file, str)]
+    candidates.update(Path(file) for file in recorded_files if Path(file).suffix.lower() == ".mp4")
+    root = CLIP_OUTPUT_DIR.resolve()
+    for path in candidates:
         try:
             resolved = path.resolve(strict=True)
-            if root not in resolved.parents or not resolved.is_file():
+            if not resolved.is_file() or resolved.suffix.lower() != ".mp4":
+                continue
+            in_default_root = root == resolved or root in resolved.parents
+            if not in_default_root and str(resolved) not in recorded_files:
                 continue
             clips.append({
-                "clip": resolved.relative_to(root).as_posix(),
+                "clip": resolved.relative_to(root).as_posix() if in_default_root else str(resolved),
                 "name": resolved.name,
                 "modified_at": datetime.fromtimestamp(resolved.stat().st_mtime, timezone.utc).isoformat(),
                 "size_bytes": resolved.stat().st_size,
@@ -578,9 +589,16 @@ def list_publisher_clips() -> list[dict[str, object]]:
 
 
 def resolve_publisher_clip(relative_path: str) -> Path:
-    root = CLIP_OUTPUT_DIR.resolve(strict=True)
-    clip = (CLIP_OUTPUT_DIR / relative_path).resolve(strict=True)
-    if root not in clip.parents or not clip.is_file() or clip.suffix.lower() != ".mp4":
+    candidate = Path(relative_path)
+    clip = candidate.resolve(strict=True) if candidate.is_absolute() else (CLIP_OUTPUT_DIR / candidate).resolve(strict=True)
+    root = CLIP_OUTPUT_DIR.resolve()
+    in_default_root = root == clip or root in clip.parents
+    if not in_default_root:
+        with state_lock:
+            recorded = any(str(clip) == file for record in task_history for file in record.get("files", []) if isinstance(file, str))
+        if not recorded:
+            raise ValueError("Selecciona un MP4 generado por Clipper.")
+    if not clip.is_file() or clip.suffix.lower() != ".mp4":
         raise ValueError("Selecciona un MP4 generado en outputs/projects.")
     if clip.stat().st_size > MAX_VIDEO_SIZE_BYTES:
         raise ValueError("El vídeo supera el límite de 1,5 GB.")
@@ -892,11 +910,42 @@ def update_task_record_state(task_id: str, status: str, event_type: str, payload
                 return
 
 
-def _set_clipper_phase(task_id: str, phase: str, task_state: str, event_type: str) -> None:
+def _set_clipper_phase(task_id: str, phase: str, task_state: str, event_type: str, progress_percent: int | None = None) -> None:
     update_task_record_state(task_id, task_state, event_type, {"phase": phase})
     with state_lock:
         if state.get("task_id") == task_id:
             state["phase"] = phase
+            if progress_percent is not None:
+                state["progress_percent"] = max(0, min(99, progress_percent))
+
+
+def estimate_clipper_duration(source: Path, clip_count: int, language_count: int) -> int:
+    """Estimate runtime from previous completed runs of this source, with a conservative fallback."""
+    source_key = safe_filename(re.sub(r"_\d+$", "", source.stem))
+    with state_lock:
+        records = [dict(record) for record in task_history if record.get("agent_id") == "presenter" and record.get("state") == "Completado"]
+    estimates: list[int] = []
+    for record in reversed(records):
+        try:
+            started = datetime.fromisoformat(str(record["started_at"]).replace("Z", "+00:00"))
+            finished = datetime.fromisoformat(str(record["finished_at"]).replace("Z", "+00:00"))
+            elapsed = max(60.0, (finished - started).total_seconds())
+            manifest_path = next(Path(file) for file in record.get("files", []) if isinstance(file, str) and Path(file).name.lower() == "manifest.json")
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            prior_source = safe_filename(re.sub(r"_\d+$", "", Path(str(manifest.get("source_file", ""))).stem))
+            if prior_source != source_key:
+                continue
+            prior_outputs = max(1, int(manifest.get("requested_clip_count", 1)) * len(manifest.get("target_languages", ["es"])))
+            requested_outputs = max(1, clip_count * language_count)
+            estimates.append(round(elapsed * (0.75 + 0.25 * requested_outputs / prior_outputs)))
+        except (KeyError, OSError, ValueError, TypeError, StopIteration, json.JSONDecodeError):
+            continue
+        if len(estimates) >= 3:
+            break
+    if estimates:
+        estimates.sort()
+        return max(60, estimates[len(estimates) // 2])
+    return 300
 
 
 def _run_media_command(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
@@ -945,35 +994,88 @@ def probe_authorized_video(path: Path) -> dict[str, object]:
     return {"duration_seconds": duration, "format": metadata.get("format", {}).get("format_name", ""), "streams": streams}
 
 
-def choose_transcript_window(segments: list[dict[str, object]], media_duration: float) -> tuple[float, float, str]:
-    target = min(45.0, media_duration)
-    if target < 12:
-        start = 0.0
-        end = media_duration
-    else:
-        last_start = max(0.0, media_duration - target)
-        starts = [float(index) for index in range(0, int(last_start) + 1, 4)]
-        starts.append(last_start)
-        def speech_density(candidate: float) -> tuple[float, float]:
-            finish = candidate + target
-            count = 0.0
-            emphasis = 0.0
-            for item in segments:
-                seg_start, seg_end = float(item.get("start", 0)), float(item.get("end", 0))
-                overlap = max(0.0, min(finish, seg_end) - max(candidate, seg_start))
-                if overlap <= 0:
-                    continue
-                text = str(item.get("text", ""))
-                words = len(re.findall(r"\b[\w']+\b", text))
-                count += words * min(1.0, overlap / max(0.1, seg_end - seg_start))
-                emphasis += len(re.findall(r"[!?]", text))
-            return count + min(5.0, emphasis * 0.75), candidate
-        start = max(starts, key=speech_density)
+def choose_transcript_windows(segments: list[dict[str, object]], media_duration: float, count: int, clip_duration: float) -> list[tuple[float, float, str]]:
+    return _choose_transcript_windows(segments, media_duration, count, clip_duration)
+
+
+def _choose_transcript_windows(
+    segments: list[dict[str, object]], media_duration: float, count: int, clip_duration: float,
+    avoid_intervals: list[tuple[float, float]] | None = None,
+) -> list[tuple[float, float, str]]:
+    target = min(clip_duration, media_duration)
+    last_start = max(0.0, media_duration - target)
+    starts = [float(index) for index in range(0, int(last_start) + 1, 3)]
+    starts.append(last_start)
+    def speech_density(candidate: float, preferred_start: float) -> tuple[float, float, float]:
+        finish = candidate + target
+        score = 0.0
+        for item in segments:
+            seg_start, seg_end = float(item.get("start", 0)), float(item.get("end", 0))
+            overlap = max(0.0, min(finish, seg_end) - max(candidate, seg_start))
+            if overlap <= 0:
+                continue
+            text = str(item.get("text", ""))
+            words = len(re.findall(r"\b[\w']+\b", text))
+            score += words * min(1.0, overlap / max(0.1, seg_end - seg_start))
+            score += min(5.0, len(re.findall(r"[!?]", text)) * 0.75)
+        return score, -abs(candidate - preferred_start), -candidate
+    chosen: list[tuple[float, float, str]] = []
+    available = starts[:]
+    avoided = avoid_intervals or []
+    possible_count = min(count, max(1, int(media_duration // target)))
+    for slot in range(possible_count):
+        valid = [start for start in available if all(start + target <= prior_start or start >= prior_end for prior_start, prior_end, _ in chosen)]
+        if not valid:
+            break
+        fresh = [start for start in valid if all(start + target <= prior_start or start >= prior_end for prior_start, prior_end in avoided)]
+        if fresh:
+            valid = fresh
+        preferred_start = max(0.0, min(last_start, (slot + 0.5) * media_duration / possible_count - target / 2))
+        start = max(valid, key=lambda candidate: speech_density(candidate, preferred_start))
         end = min(media_duration, start + target)
-    excerpt = " ".join(str(item.get("text", "")).strip() for item in segments if float(item.get("end", 0)) > start and float(item.get("start", 0)) < end)
-    reason = "Intervalo automático por densidad de voz y signos enfáticos detectados en la transcripción. Revisar el corte antes de publicar."
-    if not excerpt:
-        raise ValueError("La transcripción no contiene voz en el intervalo seleccionado.")
+        excerpt = " ".join(str(item.get("text", "")).strip() for item in segments if float(item.get("end", 0)) > start and float(item.get("start", 0)) < end)
+        if excerpt:
+            chosen.append((start, end, "Intervalo automático por densidad de voz; revisa el corte antes de publicar."))
+        available.remove(start)
+    if not chosen:
+        raise ValueError("No se encontró voz suficiente para seleccionar clips.")
+    return sorted(chosen)
+
+
+def previous_clip_intervals(source: Path) -> list[tuple[float, float]]:
+    """Return previous intervals for this source so repeat runs explore other moments."""
+    source_key = safe_filename(re.sub(r"_\d+$", "", source.stem))
+    with state_lock:
+        manifest_paths = [
+            Path(file)
+            for record in task_history
+            for file in record.get("files", [])
+            if isinstance(file, str) and Path(file).name.lower() == "manifest.json"
+        ]
+    intervals: list[tuple[float, float]] = []
+    seen: set[Path] = set()
+    for manifest_path in manifest_paths:
+        try:
+            resolved = manifest_path.resolve(strict=True)
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            manifest = json.loads(resolved.read_text(encoding="utf-8"))
+            prior_source = safe_filename(re.sub(r"_\d+$", "", Path(str(manifest.get("source_file", ""))).stem))
+            if prior_source != source_key:
+                continue
+            for item in manifest.get("selected_intervals_seconds", []):
+                if isinstance(item, dict):
+                    start, end = float(item.get("start", -1)), float(item.get("end", -1))
+                    if end > start >= 0:
+                        intervals.append((start, end))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            continue
+    return intervals
+
+
+def choose_transcript_window(segments: list[dict[str, object]], media_duration: float) -> tuple[float, float, str]:
+    start, end, reason = choose_transcript_windows(segments, media_duration, 1, min(45.0, media_duration))[0]
     return start, end, reason
 
 
@@ -1029,10 +1131,46 @@ def write_srt(path: Path, segments: list[dict[str, object]], captions: list[str]
     path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8-sig")
 
 
+def _ass_timestamp(seconds: float) -> str:
+    centiseconds = max(0, round(seconds * 100))
+    hours, remainder = divmod(centiseconds, 360_000)
+    minutes, remainder = divmod(remainder, 6_000)
+    whole_seconds, centis = divmod(remainder, 100)
+    return f"{hours}:{minutes:02d}:{whole_seconds:02d}.{centis:02d}"
+
+
+def write_ass(path: Path, segments: list[dict[str, object]], captions: list[str], clip_start: float, clip_end: float) -> None:
+    """Write fixed-size, bottom-positioned captions for the 1080x1920 clip."""
+    dialogue_count = 0
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920",
+        "ScaledBorderAndShadow: yes", "WrapStyle: 2", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        "Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0.8,2,72,72,320,1",
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    for item, caption in zip(segments, captions):
+        start = max(0.0, float(item.get("start", 0)) - clip_start)
+        end = min(clip_end - clip_start, float(item.get("end", 0)) - clip_start)
+        if end <= start or not caption:
+            continue
+        wrapped = textwrap.wrap(caption, width=32, break_long_words=False, break_on_hyphens=False) or [caption]
+        escaped_lines = [line.replace("\\", r"\\").replace("{", r"\{").replace("}", r"\}") for line in wrapped]
+        text = r"\N".join(escaped_lines)
+        # Explicit bottom-center positioning keeps captions away from faces and the frame center.
+        text = r"{\an2\pos(540,1580)}" + text
+        lines.append(f"Dialogue: 0,{_ass_timestamp(start)},{_ass_timestamp(end)},Default,,0,0,0,,{text}")
+        dialogue_count += 1
+    if dialogue_count == 0:
+        raise ValueError("No hay subtítulos dentro del fragmento elegido.")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+
+
 def ffmpeg_subtitle_filter(path: Path) -> str:
     escaped = str(path.resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-    style = "FontName=Arial,FontSize=44,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV=140"
-    return f"subtitles=filename='{escaped}':force_style='{style}'"
+    return f"ass=filename='{escaped}'"
 
 
 def export_vertical_clip(source: Path, srt_path: Path, output: Path, start: float, end: float) -> str:
@@ -1058,63 +1196,105 @@ def export_vertical_clip(source: Path, srt_path: Path, output: Path, start: floa
     return "libx264"
 
 
-def run_clipper_task(task_id: str, source: Path, target_languages: list[str]) -> None:
+def create_clip_preview(video: Path, output: Path, at_seconds: float = 1.0) -> bool:
+    """Save a small still image used by the completed-task preview in the desktop UI."""
+    ffmpeg = FFMPEG_BIN_DIR / "ffmpeg.exe"
+    result = _run_media_command([
+        str(ffmpeg), "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0.0, at_seconds):.2f}", "-i", str(video),
+        "-frames:v", "1", "-vf", "scale=180:320:force_original_aspect_ratio=decrease,pad=180:320:(ow-iw)/2:(oh-ih)/2",
+        "-q:v", "4", str(output),
+    ], timeout=60)
+    return result.returncode == 0 and output.is_file()
+
+
+def run_clipper_task(task_id: str, source: Path, target_languages: list[str], clip_count: int = 1, clip_duration: int = 30, output_root: Path = CLIP_OUTPUT_DIR) -> None:
     files: list[str] = []
     try:
-        _set_clipper_phase(task_id, "Clipper · analizando el vídeo y el audio", "Trabajando", "clipper.probe.started")
+        _set_clipper_phase(task_id, "Clipper · analizando el vídeo y el audio", "Trabajando", "clipper.probe.started", 3)
         metadata = probe_authorized_video(source)
         duration = float(metadata["duration_seconds"])
         stamp = datetime.now().astimezone()
-        run_dir = CLIP_OUTPUT_DIR / safe_filename(source.stem) / stamp.strftime("%Y-%m-%d") / task_id[:8]
+        run_dir = output_root / safe_filename(source.stem) / stamp.strftime("%Y-%m-%d") / f"prueba-{stamp.strftime('%H%M%S')}-{task_id[:8]}"
         run_dir.mkdir(parents=True, exist_ok=False)
         transcript_path = run_dir / "transcript.json"
-        _set_clipper_phase(task_id, "Clipper · transcribiendo con Faster-Whisper small (CPU int8)", "Trabajando", "clipper.transcription.started")
+        _set_clipper_phase(task_id, "Clipper · preparando la transcripción", "Trabajando", "clipper.probe.completed", 8)
+        _set_clipper_phase(task_id, "Clipper · transcribiendo con Faster-Whisper small (CPU int8)", "Trabajando", "clipper.transcription.started", 12)
         transcription = _run_media_command([
             str(CLIPPER_PYTHON), str(WHISPER_HELPER), str(source), str(transcript_path),
             "--model", "small", "--language", "auto", "--model-cache", str(WHISPER_MODEL_CACHE),
         ], timeout=1800)
         if transcription.returncode != 0 or not transcript_path.is_file():
             raise RuntimeError(transcription.stderr.strip() or "Faster-Whisper no generó la transcripción.")
+        _set_clipper_phase(task_id, "Clipper · transcripción lista", "Trabajando", "clipper.transcription.completed", 44)
         transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
         segments = transcript.get("segments", [])
         if not segments:
             raise ValueError("No se detectó voz. Clipper necesita voz o subtítulos suministrados para este flujo.")
-        clip_start, clip_end, moment_reason = choose_transcript_window(segments, duration)
-        _set_clipper_phase(task_id, "Clipper · seleccionando el momento por densidad de voz", "Trabajando", "clipper.segment.selected")
+        selected_windows = _choose_transcript_windows(
+            segments, duration, clip_count, clip_duration, previous_clip_intervals(source),
+        )
+        _set_clipper_phase(task_id, "Clipper · seleccionando momentos", "Trabajando", "clipper.segment.selected", 48)
         clip_files: list[str] = []
         encoders: list[str] = []
+        preview_images: list[str] = []
         source_language = str(transcript.get("language", "unknown"))
-        for target_language in target_languages:
-            _set_clipper_phase(task_id, f"Clipper · preparando subtítulos {target_language}", "Trabajando", "clipper.translation.started")
-            captions = translate_caption_segments(segments, source_language, target_language)
-            language_srt = run_dir / f"captions_{target_language}.srt"
-            write_srt(language_srt, segments, captions, clip_start, clip_end)
-            language_video = run_dir / f"clip_{target_language}.mp4"
-            _set_clipper_phase(task_id, f"Clipper · exportando vertical 9:16 ({target_language})", "Trabajando", "clipper.export.started")
-            encoder = export_vertical_clip(source, language_srt, language_video, clip_start, clip_end)
-            encoders.append(encoder)
-            clip_files.extend([str(language_video), str(language_srt)])
+        total_exports = max(1, len(selected_windows) * len(target_languages))
+        export_index = 0
+        for clip_index, (clip_start, clip_end, _reason) in enumerate(selected_windows, start=1):
+            for target_language in target_languages:
+                unit_progress = 48 + round(44 * export_index / total_exports)
+                _set_clipper_phase(task_id, f"Clipper · preparando subtítulos del clip {clip_index}/{len(selected_windows)} · {target_language}", "Trabajando", "clipper.translation.started", unit_progress)
+                captions = translate_caption_segments(segments, source_language, target_language)
+                language_srt = run_dir / f"captions_{clip_index:02d}_{target_language}.srt"
+                write_srt(language_srt, segments, captions, clip_start, clip_end)
+                language_ass = run_dir / f"captions_{clip_index:02d}_{target_language}.ass"
+                write_ass(language_ass, segments, captions, clip_start, clip_end)
+                language_video = run_dir / f"clip_{clip_index:02d}_{target_language}.mp4"
+                export_progress = 48 + round(44 * (export_index + 0.55) / total_exports)
+                _set_clipper_phase(task_id, f"Clipper · exportando clip {clip_index}/{len(selected_windows)} · {target_language}", "Trabajando", "clipper.export.started", export_progress)
+                encoder = export_vertical_clip(source, language_ass, language_video, clip_start, clip_end)
+                encoders.append(encoder)
+                clip_files.extend([str(language_video), str(language_srt), str(language_ass)])
+                if target_language == target_languages[0]:
+                    preview_path = run_dir / f"preview_{clip_index:02d}.jpg"
+                    caption_times = [
+                        (float(item.get("start", 0)) + float(item.get("end", 0))) / 2 - clip_start
+                        for item in segments
+                        if float(item.get("end", 0)) > clip_start and float(item.get("start", 0)) < clip_end
+                    ]
+                    preview_time = max(0.0, min(clip_end - clip_start - 0.1, random.choice(caption_times))) if caption_times else random.uniform(0.5, max(0.5, clip_end - clip_start - 0.5))
+                    try:
+                        if create_clip_preview(language_video, preview_path, preview_time):
+                            preview_images.append(str(preview_path))
+                            clip_files.append(str(preview_path))
+                    except (OSError, RuntimeError, subprocess.SubprocessError):
+                        pass
+                export_index += 1
+                done_progress = 48 + round(44 * export_index / total_exports)
+                _set_clipper_phase(task_id, f"Clipper · clip {clip_index}/{len(selected_windows)} listo", "Trabajando", "clipper.export.completed", done_progress)
         manifest = {
             "task_id": task_id,
             "source_file": source.name,
             "source_language": source_language,
             "target_languages": target_languages,
-            "selected_interval_seconds": {"start": round(clip_start, 3), "end": round(clip_end, 3)},
-            "interesting_moment": moment_reason,
+            "requested_clip_count": clip_count,
+            "clip_duration_seconds": clip_duration,
+            "selected_intervals_seconds": [{"start": round(start, 3), "end": round(end, 3), "reason": reason} for start, end, reason in selected_windows],
             "video_profile": {"width": 1080, "height": 1920, "aspect_ratio": "9:16"},
             "audio_processing": "FFmpeg loudnorm I=-16 LUFS, TP=-1.5 dBTP",
             "video_encoders": encoders,
+            "preview_images": preview_images,
             "authorization": "Material local proporcionado por el usuario; comprobar derechos antes de cualquier publicación.",
             "files": [str(transcript_path), *clip_files],
         }
         manifest_path = run_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         files = [str(transcript_path), *clip_files, str(manifest_path)]
-        summary = f"Clipper exportó {len(target_languages)} clips. Momento {int(clip_start)}–{int(clip_end)} s."
+        summary = f"Clipper exportó {len(selected_windows) * len(target_languages)} vídeos ({len(selected_windows)} momentos × {len(target_languages)} idiomas)."
         finish_task_record(task_id, result=summary, files=files)
         with state_lock:
             if state.get("task_id") == task_id:
-                state.update(status="done", phase="Clipper · clips listos para revisión", result=summary + "\n\n" + "\n".join(clip_files), error="", script_path=str(run_dir))
+                state.update(status="done", phase="Clipper · clips listos para revisión", result=summary + "\n\n" + "\n".join(clip_files), error="", script_path=str(run_dir), progress_percent=100)
     except Exception as exc:
         detail = str(exc)
         finish_task_record(task_id, error=detail, files=files)
@@ -1285,6 +1465,13 @@ class OfficeHandler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self) -> None:
+        if self.path == "/api/chat/clear":
+            with state_lock:
+                for agent_id in AGENTS:
+                    chat_history[agent_id] = []
+                persist_chat_history()
+            self._json({"cleared": True})
+            return
         if self.path == "/api/publisher/prepare":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -1322,7 +1509,7 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 item = {
                     "id": str(uuid4()),
                     "task_id": task_id,
-                    "clip": clip.relative_to(CLIP_OUTPUT_DIR.resolve()).as_posix(),
+                    "clip": clip.relative_to(CLIP_OUTPUT_DIR.resolve()).as_posix() if CLIP_OUTPUT_DIR.resolve() in clip.parents else str(clip),
                     "clip_name": clip.name,
                     "platform": platform,
                     "language": language,
@@ -1414,6 +1601,16 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 if not isinstance(languages, list) or not languages or len(languages) > 2:
                     raise ValueError("Elige uno o dos idiomas de subtítulos.")
                 target_languages = list(dict.fromkeys(str(item).lower() for item in languages))
+                output_raw = str(body.get("output_directory", "")).strip()
+                output_root = Path(output_raw).expanduser() if output_raw else CLIP_OUTPUT_DIR
+                if not output_root.is_absolute():
+                    raise ValueError("La carpeta de salida debe ser una ruta local absoluta.")
+                clip_count = int(body.get("clip_count", 1))
+                clip_duration = int(body.get("clip_duration_seconds", 30))
+                if clip_count < 1 or clip_count > 3:
+                    raise ValueError("La versión de prueba permite entre 1 y 3 clips.")
+                if clip_duration < 15 or clip_duration > 30:
+                    raise ValueError("La versión de prueba permite clips de 15 a 30 segundos.")
                 if any(language not in {"es", "en"} for language in target_languages):
                     raise ValueError("En esta fase Clipper admite subtítulos es y en.")
                 if not filename or Path(filename).name != filename or Path(filename).suffix.lower() not in VIDEO_EXTENSIONS:
@@ -1425,6 +1622,14 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 self._json({"error": "Faltan herramientas de Clipper. Ejecuta scripts/install-media-tools.ps1 y reinicia Pixel Agents."}, 503)
                 return
             try:
+                output_root.mkdir(parents=True, exist_ok=True)
+                output_root = output_root.resolve(strict=True)
+                if not output_root.is_dir():
+                    raise ValueError("La carpeta de salida no es válida.")
+            except (OSError, ValueError) as exc:
+                self._json({"error": f"No se puede usar la carpeta de salida: {exc}"}, 400)
+                return
+            try:
                 root = AUTHORIZED_VIDEO_DIR.resolve()
                 source = (AUTHORIZED_VIDEO_DIR / filename).resolve(strict=True)
                 if source.parent != root or not source.is_file():
@@ -1434,6 +1639,7 @@ class OfficeHandler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as exc:
                 self._json({"error": str(exc) or "No se encuentra el archivo local."}, 400)
                 return
+            estimated_seconds = estimate_clipper_duration(source, clip_count, len(target_languages))
             with state_lock:
                 if "presenter" not in active_agent_ids:
                     self._json({"error": "Activa a Luz para asignarle el primer perfil de Clipper."}, 409)
@@ -1441,12 +1647,13 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 if state["status"] == "working":
                     self._json({"error": "La oficina ya está procesando otra tarea."}, 409)
                     return
-                task_text = f"Clipper: transcribir y producir {filename} en {', '.join(target_languages)}"
-                task_id = create_task_record("presenter", task_text, "Clipper · perfil Luz")
+                task_text = f"Clipper: producir hasta {clip_count} clips de {clip_duration} s de {filename} en {', '.join(target_languages)}"
+                task_id = create_task_record("presenter", task_text, "Clipper · perfil Milo")
                 state.update(agent_id="presenter", selected_agent="presenter", agent=AGENTS["presenter"]["name"],
                              status="working", task=task_text, task_id=task_id, phase="Clipper · preparando vídeo local",
-                             result="", error="", sources=[], script_path="")
-            Thread(target=run_clipper_task, args=(task_id, source, target_languages), daemon=True).start()
+                             result="", error="", sources=[], script_path="", progress_percent=0,
+                             estimated_duration_seconds=estimated_seconds)
+            Thread(target=run_clipper_task, args=(task_id, source, target_languages, clip_count, clip_duration, output_root), daemon=True).start()
             self._json({"accepted": True, "task_id": task_id}, 202)
             return
         if self.path == "/api/scout/search":

@@ -1,0 +1,96 @@
+PIXEL AGENTS — PLANNING PARA TERMINAR LOS AGENTES
+Actualizado: 26 de noviembre de 2026
+
+OBJETIVO
+Terminar un flujo de creación de clips útil y revisable con Scout, Clipper y Publisher (al que en conversación también llamamos «Pulser»), aprovechando lo que ya funciona. La oficina visual y el chat son la forma de control; el producto principal es el flujo de trabajo.
+
+RECOMENDACIÓN
+Mantener los tres agentes especializados. No reemplazarlos por un chatbot genérico. Un chatbot puede servir como entrada sencilla para pedir «busca material», «prepara clips» o «crea un borrador», pero debe activar acciones concretas y mostrar resultados verificables. Primero terminar cada agente como herramienta independiente y después añadir un coordinador sencillo que los encadene.
+
+Para avanzar con menos dependencias, priorizar Clipper, luego Publisher y finalmente Scout integrado con el flujo. Scout ya puede descubrir candidatos, pero por ahora no descarga ni incorpora los vídeos; Clipper sí procesa vídeos locales autorizados; Publisher depende de los clips de Clipper. Así se obtiene antes un recorrido completo con un vídeo propio, mientras se deja clara la brecha entre encontrar un vídeo y poder procesarlo legalmente.
+
+ESTADO ACTUAL
+
+Base de aplicación y operación — IMPLEMENTADA
+- Aplicación de oficina 3D en Godot, HUD adaptable, agentes seleccionables, chat por agente y roster editable.
+- Backend local con Ollama, tareas persistentes e historial; la instancia de Godot usa el puerto 8766.
+- Perfiles activos por defecto incluyen Scout, Clipper y Publisher. Hay seis puestos y se conservan otras especialidades.
+- Ada puede proponer cambios revisables de código; esta capacidad no forma parte del flujo de contenido.
+
+Scout — PRIMERA VERSIÓN IMPLEMENTADA
+- Busca vídeos en Wikimedia Commons mediante su API oficial y muestra metadatos, atribución/licencia disponible, URL, motivo y puntuación heurística.
+- No descarga los vídeos, no analiza su contenido y no calcula momentos destacados. La licencia sugerida no es una revisión legal.
+
+Clipper — PRIMERA VERSIÓN IMPLEMENTADA
+- Procesa un vídeo local de la carpeta autorizada: FFprobe, transcripción con Faster-Whisper, selección heurística de segmentos, subtítulos y exportación vertical con FFmpeg.
+- Produce archivos y manifiesto de proceso; se probaron clips de prueba en español e inglés.
+- Límites documentados: recorte centrado sin seguimiento de caras, selección por densidad de voz, subtítulos estáticos, hasta 30 minutos/1,5 GB y español/inglés.
+
+Publisher — PRIMERA VERSIÓN IMPLEMENTADA
+- Usa un clip local de Clipper y Ollama para preparar título, descripción y hashtags para YouTube Shorts o TikTok.
+- Conserva borradores en una cola local y permite aprobarlos o rechazarlos. Aprobar significa autorización para publicar manualmente; aún no sube el vídeo.
+
+INTERFAZ — IMPLEMENTADA EN LO ESENCIAL
+- Las acciones de Scout, Clipper y Publisher están en Producción; se pueden consultar tareas y estados.
+- El chat actual conversa con el agente seleccionado, pero todavía no interpreta una petición para coordinar el proceso de principio a fin.
+
+TRABAJO PENDIENTE Y ORDEN PROPUESTO
+
+ETAPA 0 — CERRAR ALCANCE Y ESTABILIZAR (corta)
+1. Usar «Publisher» como nombre funcional en documentos e interfaz; decidir si «Pulser» es un nuevo nombre o solo una forma informal de llamarlo.
+2. Reproducir el recorrido desde la aplicación exportada: elegir vídeo local → generar clips → preparar borrador → revisar/aprobar o rechazar.
+3. Registrar los fallos visibles y corregir los que impidan ese recorrido. Mantener el backend de desarrollo y el empaquetado sincronizados.
+Resultado: recorrido base repetible y una lista concreta de defectos, sin añadir funciones nuevas a ciegas.
+
+ETAPA 1 — TERMINAR CLIPPER (primer agente)
+1. Asegurar la selección y vista previa del vídeo de entrada, mensajes de error claros y recuperación si FFmpeg o la transcripción fallan.
+2. Hacer revisable la selección del segmento: mostrar transcripción y tiempos, permitir elegir/ajustar inicio y fin antes de exportar.
+3. Comprobar cada archivo exportado y su manifiesto; explicar idioma, duración y límites antes de procesar.
+4. Mantener la calidad de salida consistente y documentar los requisitos de instalación y rendimiento.
+No empezar con seguimiento de caras o modelos pesados: primero dejar fiable el ciclo importar, transcribir, elegir, exportar y volver a abrir.
+
+ETAPA 2 — TERMINAR PUBLISHER
+1. Mostrar una ficha completa del borrador vinculada al vídeo y al clip exactos, con previsualización y edición de título, descripción y hashtags.
+2. Conservar estados inequívocos: pendiente de revisión, rechazado y aprobado para publicación manual. Evitar presentar una aprobación como publicación realizada.
+3. Mejorar validación de campos y persistencia; permitir reabrir la cola después de reiniciar.
+4. Mantener la publicación manual como alcance inicial. Añadir OAuth/subida oficial solo como fase posterior, separada por plataforma y con consentimiento explícito.
+
+ETAPA 3 — COMPLETAR SCOUT
+1. Mejorar filtros de búsqueda y mostrar con claridad fuente, licencia, atribución y por qué un resultado puede servir.
+2. Añadir una acción para guardar un candidato y abrir la ficha de origen.
+3. Diseñar una entrada segura y autorizada a Clipper: priorizar archivos propios/importados por el usuario. No intentar bajar streams de plataformas ni tratar una licencia como autorización automática.
+4. Si se importa contenido abierto, verificar disponibilidad y condiciones de uso antes de ofrecerlo para procesamiento; guardar URL y atribución en el manifiesto para que Publisher pueda incluirlas.
+5. Mantener las puntuaciones como sugerencias explicables, no afirmar que miden viralidad o calidad real.
+
+ETAPA 4 — COORDINADOR SENCILLO (después de estabilizar los tres)
+1. Añadir una acción guiada «Crear clips» con opciones concretas: usar vídeo local o buscar material; idioma; número/duración de clips; plataforma de destino.
+2. Convertir la petición en tareas estructuradas: Scout (solo si hace falta buscar) → selección/importación autorizada → Clipper → Publisher.
+3. Pasar identificadores y resultados JSON entre tareas; no depender de copiar instrucciones desde el historial del chat.
+4. Mostrar progreso por paso, resultado, errores y botón de reintento. Si el usuario debe elegir material o aprobar un borrador, pausar el flujo y pedir esa decisión dentro de la interfaz.
+5. Permitir ejecutar cada paso por separado para depurar y para quien no quiera automatización.
+
+ETAPA 5 — PUBLICACIÓN AUTOMÁTICA (opcional, posterior)
+- Investigar y configurar OAuth mediante APIs oficiales, inicialmente una plataforma cada vez.
+- Probar primero con borradores/privado cuando la plataforma lo permita; mostrar cuenta, destino y contenido antes de enviar.
+- Guardar identificadores/URLs y errores reales. No simular publicación ni métricas.
+- Tratar límites, revisión de aplicaciones y requisitos de cada plataforma como trabajo separado; no bloquear el uso local por no tener credenciales.
+
+QUÉ NO PRIORIZAR AHORA
+- Un chatbot libre que prometa ejecutar cualquier cosa sin estados, parámetros ni revisión.
+- Un orquestador complejo con memoria, autonomía general, tareas paralelas y agentes que se delegan libremente.
+- WebView/navegador integrado, métricas avanzadas, seguimiento facial y modelos de visión antes de consolidar el flujo básico.
+- Subida automática antes de tener cola de revisión fiable y la integración oficial configurada.
+
+DEFINICIÓN DE «PRIMERA VERSIÓN TERMINADA»
+Una persona puede seleccionar un vídeo autorizado, obtener uno o más clips reproducibles con transcripción/subtítulos y manifiesto, corregir el texto del borrador, aprobarlo o rechazarlo, cerrar y volver a abrir la aplicación y encontrar la cola y los resultados. Si se usa Scout, la fuente y atribución permanecen asociadas; si un paso falla, la interfaz explica cuál y permite reintentarlo.
+
+DECISIÓN DE PRODUCTO EN UNA FRASE
+Tres agentes con responsabilidades claras y un chat/acción guiada como mando: primero Clipper fiable, después Publisher revisable, luego Scout conectado de forma autorizada; por último, un coordinador que los encadene sin esconder sus pasos.
+
+DOCUMENTACIÓN RELACIONADA
+- docs/implementation-plan.md — fases y progreso técnico detallado.
+- docs/architecture-audit.md — arquitectura y límites observados.
+- docs/scout.md — catálogo, búsqueda y puntuación de Scout.
+- docs/clipper.md — instalación, proceso y límites de Clipper.
+- docs/publisher.md — cola y aprobación de Publisher.
+- docs/ui-ux-audit.md — estado y siguientes pasos de la interfaz.
