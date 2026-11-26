@@ -1087,6 +1087,7 @@ func build_hud() -> void:
 	right_tabs.clip_contents=true
 	work_panel.add_child(right_tabs)
 	profile_stack=create_right_tab(right_tabs,"Perfil")
+	profile_stack.add_theme_constant_override("separation",6)
 	workflow_stack=create_right_tab(right_tabs,"Producción")
 	advanced_stack=create_right_tab(right_tabs,"Avanzado")
 	var work_stack: VBoxContainer=workflow_stack
@@ -1140,14 +1141,14 @@ func build_hud() -> void:
 	agent_summary_label=Label.new()
 	agent_summary_label.text="Especialidad del agente seleccionado."
 	agent_summary_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	agent_summary_label.custom_minimum_size=Vector2(0,52)
+	agent_summary_label.custom_minimum_size=Vector2(0,40)
 	agent_summary_label.add_theme_font_size_override("font_size",12)
 	agent_summary_label.add_theme_color_override("font_color",Color("c2ccd5"))
 	profile_stack.add_child(agent_summary_label)
 	current_task_label=Label.new()
 	current_task_label.text="Elige una acción o habla con tu agente desde el chat."
 	current_task_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	current_task_label.custom_minimum_size=Vector2(0,40)
+	current_task_label.custom_minimum_size=Vector2(0,32)
 	current_task_label.add_theme_font_size_override("font_size",11)
 	current_task_label.add_theme_color_override("font_color",Color("b5bfc2"))
 	profile_stack.add_child(current_task_label)
@@ -1172,11 +1173,12 @@ func build_hud() -> void:
 	clip_preview_section.visible=false
 	clip_preview_section.add_theme_constant_override("separation",5)
 	var preview_heading:=Label.new()
-	preview_heading.text="VISTA PREVIA DE CLIPS · PULSA PARA ABRIR"
+	preview_heading.text="CLIPS GENERADOS"
 	preview_heading.add_theme_color_override("font_color",Color("e7c879"))
 	preview_heading.add_theme_font_size_override("font_size",10)
 	clip_preview_section.add_child(preview_heading)
 	clip_preview_row=HBoxContainer.new()
+	clip_preview_row.alignment=BoxContainer.ALIGNMENT_CENTER
 	clip_preview_row.add_theme_constant_override("separation",7)
 	clip_preview_section.add_child(clip_preview_row)
 	profile_stack.add_child(clip_preview_section)
@@ -3007,7 +3009,14 @@ func apply_real_status(data: Dictionary) -> void:
 		if clipper_open_results_button!=null:
 			clipper_open_results_button.disabled=clipper_results_directory.is_empty()
 	elif str(data.get("agent_id",""))=="presenter" and phase.begins_with("Clipper ·") and api_status=="error":
+		var failed_directory:=str(data.get("script_path",""))
+		clipper_results_directory=failed_directory
 		clip_folder_label.text="Clipper no pudo terminar: "+str(data.get("error","revisa el detalle de la tarea"))
+		if not failed_directory.is_empty():
+			clip_folder_label.text+="\nRevisa los archivos parciales en: "+failed_directory
+			load_clipper_previews(failed_directory)
+		if clipper_open_results_button!=null:
+			clipper_open_results_button.disabled=failed_directory.is_empty() or not DirAccess.dir_exists_absolute(failed_directory)
 	phase_label.text = phase if phase!="" else "Listo · Ollama local"
 	service_status_label.text="Producción activa · "+agent_display_name(str(data.get("agent_id","bitcoin"))) if api_status=="working" else "Selecciona un agente"
 	var scout_phase:=str(data.get("agent_id",""))=="news" and phase.begins_with("Scout ·")
@@ -3100,24 +3109,45 @@ func load_clipper_previews(run_directory: String) -> void:
 		var clip_path:=run_directory.path_join("clip_%02d_%s.mp4" % [index,language])
 		if not FileAccess.file_exists(clip_path):
 			continue
-		var card:=VBoxContainer.new()
-		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		card.add_theme_constant_override("separation",3)
+		var card:=PanelContainer.new()
+		card.custom_minimum_size=Vector2(128,0)
+		card.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
+		var card_style:=StyleBoxFlat.new()
+		card_style.bg_color=Color("151c26")
+		card_style.border_color=Color("34495d")
+		card_style.set_border_width_all(1)
+		card_style.set_corner_radius_all(7)
+		card_style.content_margin_left=5
+		card_style.content_margin_right=5
+		card_style.content_margin_top=5
+		card_style.content_margin_bottom=5
+		card.add_theme_stylebox_override("panel",card_style)
+		var card_content:=VBoxContainer.new()
+		card_content.alignment=BoxContainer.ALIGNMENT_CENTER
+		card_content.add_theme_constant_override("separation",4)
+		card.add_child(card_content)
 		var preview_button:=TextureButton.new()
-		preview_button.custom_minimum_size=Vector2(135,190)
-		preview_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		preview_button.custom_minimum_size=Vector2(94,132)
+		preview_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 		preview_button.ignore_texture_size=true
 		preview_button.stretch_mode=TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+		preview_button.tooltip_text="Abrir clip %d" % index
 		preview_button.texture_normal=preview_texture
 		preview_button.texture_hover=preview_texture
 		preview_button.pressed.connect(_open_clipper_preview.bind(clip_path))
-		card.add_child(preview_button)
+		card_content.add_child(preview_button)
 		var clip_label:=Label.new()
-		clip_label.text="CLIP %d" % index
+		clip_label.text="CLIP %d · %s" % [index,language.to_upper()]
 		clip_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		clip_label.add_theme_font_size_override("font_size",9)
 		clip_label.add_theme_color_override("font_color",Color("b5bfc2"))
-		card.add_child(clip_label)
+		card_content.add_child(clip_label)
+		var open_button:=Button.new()
+		open_button.text="Abrir clip"
+		open_button.custom_minimum_size=Vector2(0,27)
+		open_button.add_theme_font_size_override("font_size",10)
+		open_button.pressed.connect(_open_clipper_preview.bind(clip_path))
+		card_content.add_child(open_button)
 		clip_preview_row.add_child(card)
 		loaded_count+=1
 	clip_preview_section.visible=loaded_count>0
@@ -3282,8 +3312,16 @@ func start_clipper() -> void:
 	var clip_count:=clip_count_picker.get_item_id(clip_count_picker.selected) if clip_count_picker!=null else 1
 	var clip_duration:=clip_duration_picker.get_item_id(clip_duration_picker.selected) if clip_duration_picker!=null else 30
 	clipper_dialog.hide()
-	clip_folder_label.text="Procesando %d momentos de %d segundos…" % [clip_count,clip_duration]
-	show_clip_notice("Clipper está creando hasta %d momentos de %d segundos. La salida será: %s" % [clip_count,clip_duration,clipper_output_directory])
+	clipper_results_directory=""
+	clipper_preview_task_id=""
+	clip_preview_section.hide()
+	for child in clip_preview_row.get_children():
+		clip_preview_row.remove_child(child)
+		child.queue_free()
+	if clipper_open_results_button!=null:
+		clipper_open_results_button.disabled=true
+	clip_folder_label.text="Procesando %d %s de %d segundos…" % [clip_count,"clip" if clip_count==1 else "clips",clip_duration]
+	show_clip_notice("Clipper está creando %d %s de %d segundos. La salida será: %s" % [clip_count,"clip" if clip_count==1 else "clips",clip_duration,clipper_output_directory])
 	post_action("/api/clipper/process",{"filename":clipper_source_path.get_file(),"languages":languages,"clip_count":clip_count,"clip_duration_seconds":clip_duration,"output_directory":clipper_selected_output_directory if not clipper_selected_output_directory.is_empty() else clipper_output_directory})
 
 func request_publisher_clips() -> void:

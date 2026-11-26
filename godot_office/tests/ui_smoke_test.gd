@@ -16,7 +16,87 @@ func run_ui_smoke_test() -> void:
 	var original_size: Vector2i = root.size
 	var app: Node = MAIN_SCENE.instantiate()
 	root.add_child(app)
+	root.size = Vector2i(1600, 900)
 	await process_frame
+	app.call("update_hud_layout")
+	var clip_count_picker: OptionButton = app.get("clip_count_picker")
+	if clip_count_picker == null or clip_count_picker.get_item_count() != 3 or clip_count_picker.get_item_id(0) != 1:
+		fail("El selector de Clipper no ofrece una cantidad clara de uno a tres clips.")
+		return
+	var preview_test_dir: String = ProjectSettings.globalize_path("res://.godot/clipper_ui_smoke")
+	DirAccess.make_dir_recursive_absolute(preview_test_dir)
+	var preview_image := Image.create(18, 32, false, Image.FORMAT_RGBA8)
+	preview_image.fill(Color("bd7954"))
+	var preview_path := preview_test_dir.path_join("preview_01.jpg")
+	if preview_image.save_jpg(preview_path) != OK:
+		fail("No se pudo preparar la miniatura de Clipper para la prueba visual.")
+		return
+	var fake_clip := FileAccess.open(preview_test_dir.path_join("clip_01_es.mp4"), FileAccess.WRITE)
+	if fake_clip == null:
+		fail("No se pudo preparar el clip de ejemplo para la prueba visual.")
+		return
+	fake_clip.store_8(0)
+	fake_clip.close()
+	var manifest_file := FileAccess.open(preview_test_dir.path_join("manifest.json"), FileAccess.WRITE)
+	if manifest_file == null:
+		fail("No se pudo preparar el manifiesto de ejemplo para la prueba visual.")
+		return
+	manifest_file.store_string(JSON.stringify({"target_languages": ["es"]}))
+	manifest_file.close()
+	app.call("load_clipper_previews", preview_test_dir)
+	await process_frame
+	var preview_row: HBoxContainer = app.get("clip_preview_row")
+	if preview_row == null or preview_row.get_child_count() != 1:
+		fail("La vista de Clipper no mostró exactamente una tarjeta para un clip.")
+		return
+	var preview_card: PanelContainer = preview_row.get_child(0)
+	var preview_content: VBoxContainer = preview_card.get_child(0)
+	var open_clip_button := preview_content.get_child(2) as Button if preview_content.get_child_count() == 3 else null
+	if open_clip_button == null or open_clip_button.text != "Abrir clip":
+		fail("La tarjeta del clip no muestra la portada, etiqueta y botón Abrir clip.")
+		return
+	var preview_button: TextureButton = preview_content.get_child(0)
+	if preview_button.custom_minimum_size.y >= 160.0 or preview_card.custom_minimum_size.x > 140.0:
+		fail("La tarjeta de portada de Clipper sigue ocupando demasiado espacio.")
+		return
+	var profile_scroll := (app.get("profile_stack") as VBoxContainer).get_parent() as ScrollContainer
+	if profile_scroll.get_v_scroll_bar().visible:
+		fail("El panel de perfil todavía necesita scroll con un único clip en 1600×900.")
+		return
+	for index in range(2, 4):
+		var extra_image := Image.create(18, 32, false, Image.FORMAT_RGBA8)
+		extra_image.fill(Color("7b9cba"))
+		if extra_image.save_jpg(preview_test_dir.path_join("preview_%02d.jpg" % index)) != OK:
+			fail("No se pudo preparar la portada %d para la prueba visual." % index)
+			return
+		var extra_clip := FileAccess.open(preview_test_dir.path_join("clip_%02d_es.mp4" % index), FileAccess.WRITE)
+		if extra_clip == null:
+			fail("No se pudo preparar el clip %d para la prueba visual." % index)
+			return
+		extra_clip.store_8(0)
+		extra_clip.close()
+	app.call("load_clipper_previews", preview_test_dir)
+	await process_frame
+	if preview_row.get_child_count() != 3:
+		fail("La vista de Clipper no presentó los tres clips generados en una fila.")
+		return
+	for card_node in preview_row.get_children():
+		var card_content := (card_node as PanelContainer).get_child(0) as VBoxContainer
+		var card_open_button := card_content.get_child(2) as Button
+		if card_open_button == null or card_open_button.text != "Abrir clip":
+			fail("Una de las tarjetas no tiene un botón Abrir clip visible.")
+			return
+	if profile_scroll.get_v_scroll_bar().visible:
+		fail("El panel de perfil todavía necesita scroll con tres clips en 1600×900.")
+		return
+	app.call("load_clipper_previews", "")
+	DirAccess.remove_absolute(preview_path)
+	DirAccess.remove_absolute(preview_test_dir.path_join("clip_01_es.mp4"))
+	DirAccess.remove_absolute(preview_test_dir.path_join("manifest.json"))
+	for index in range(2, 4):
+		DirAccess.remove_absolute(preview_test_dir.path_join("preview_%02d.jpg" % index))
+		DirAccess.remove_absolute(preview_test_dir.path_join("clip_%02d_es.mp4" % index))
+	DirAccess.remove_absolute(preview_test_dir)
 	var appearance_specs: Array = app.get("runtime_agent_specs")
 	if appearance_specs.size() != 6:
 		fail("El catálogo no produjo los seis perfiles visuales esperados.")
@@ -56,7 +136,8 @@ func run_ui_smoke_test() -> void:
 			if not spec.has(property):
 				fail("Falta la propiedad visual %s en %s." % [property, str(spec.get("id", "agente"))])
 				return
-	app.set("latest_api_data", {"chat_history": {"bitcoin": [], "altcoins": []}})
+	app.set("selected_agent_id", "presenter")
+	app.set("latest_api_data", {"chat_history": {"presenter": [], "altcoins": []}})
 	app.set("chat_rendered_signature", "")
 	app.call("update_selected_agent_card")
 	var chat: RichTextLabel = app.get("chat_transcript")

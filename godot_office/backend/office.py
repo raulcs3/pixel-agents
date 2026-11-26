@@ -998,6 +998,33 @@ def choose_transcript_windows(segments: list[dict[str, object]], media_duration:
     return _choose_transcript_windows(segments, media_duration, count, clip_duration)
 
 
+def validate_clip_count_capacity(media_duration: float, count: int, clip_duration: float) -> None:
+    """Reject requests that cannot fit the requested non-overlapping clips in the source."""
+    required_duration = count * clip_duration
+    if media_duration < required_duration:
+        raise ValueError(
+            f"El vídeo dura {_format_duration(media_duration)}. Para generar {count} clips completos de "
+            f"{clip_duration} s necesitas al menos {_format_duration(required_duration)}. "
+            "Reduce el número de clips o su duración."
+        )
+
+
+def _format_duration(seconds: float) -> str:
+    whole_seconds = max(0, int(seconds))
+    minutes, remainder = divmod(whole_seconds, 60)
+    return f"{minutes} min {remainder} s" if minutes else f"{remainder} s"
+
+
+def clip_segments_for_window(
+    segments: list[dict[str, object]], clip_start: float, clip_end: float,
+) -> list[dict[str, object]]:
+    """Keep only transcript segments that overlap one selected clip."""
+    return [
+        item for item in segments
+        if float(item.get("end", 0)) > clip_start and float(item.get("start", 0)) < clip_end
+    ]
+
+
 def _choose_transcript_windows(
     segments: list[dict[str, object]], media_duration: float, count: int, clip_duration: float,
     avoid_intervals: list[tuple[float, float]] | None = None,
@@ -1213,9 +1240,13 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
         _set_clipper_phase(task_id, "Clipper · analizando el vídeo y el audio", "Trabajando", "clipper.probe.started", 3)
         metadata = probe_authorized_video(source)
         duration = float(metadata["duration_seconds"])
+        validate_clip_count_capacity(duration, clip_count, clip_duration)
         stamp = datetime.now().astimezone()
         run_dir = output_root / safe_filename(source.stem) / stamp.strftime("%Y-%m-%d") / f"prueba-{stamp.strftime('%H%M%S')}-{task_id[:8]}"
         run_dir.mkdir(parents=True, exist_ok=False)
+        with state_lock:
+            if state.get("task_id") == task_id:
+                state["script_path"] = str(run_dir)
         transcript_path = run_dir / "transcript.json"
         _set_clipper_phase(task_id, "Clipper · preparando la transcripción", "Trabajando", "clipper.probe.completed", 8)
         _set_clipper_phase(task_id, "Clipper · transcribiendo con Faster-Whisper small (CPU int8)", "Trabajando", "clipper.transcription.started", 12)
@@ -1233,6 +1264,11 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
         selected_windows = _choose_transcript_windows(
             segments, duration, clip_count, clip_duration, previous_clip_intervals(source),
         )
+        if len(selected_windows) != clip_count:
+            raise ValueError(
+                f"Solo se encontraron {len(selected_windows)} momentos con voz suficientes para clips distintos. "
+                f"Solicitaste {clip_count}; prueba con menos clips o una duración menor."
+            )
         _set_clipper_phase(task_id, "Clipper · seleccionando momentos", "Trabajando", "clipper.segment.selected", 48)
         clip_files: list[str] = []
         encoders: list[str] = []
@@ -1242,13 +1278,16 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
         export_index = 0
         for clip_index, (clip_start, clip_end, _reason) in enumerate(selected_windows, start=1):
             for target_language in target_languages:
+                clip_segments = clip_segments_for_window(segments, clip_start, clip_end)
+                if not clip_segments:
+                    raise ValueError(f"No se detectó voz dentro del clip {clip_index}.")
                 unit_progress = 48 + round(44 * export_index / total_exports)
                 _set_clipper_phase(task_id, f"Clipper · preparando subtítulos del clip {clip_index}/{len(selected_windows)} · {target_language}", "Trabajando", "clipper.translation.started", unit_progress)
-                captions = translate_caption_segments(segments, source_language, target_language)
+                captions = translate_caption_segments(clip_segments, source_language, target_language)
                 language_srt = run_dir / f"captions_{clip_index:02d}_{target_language}.srt"
-                write_srt(language_srt, segments, captions, clip_start, clip_end)
+                write_srt(language_srt, clip_segments, captions, clip_start, clip_end)
                 language_ass = run_dir / f"captions_{clip_index:02d}_{target_language}.ass"
-                write_ass(language_ass, segments, captions, clip_start, clip_end)
+                write_ass(language_ass, clip_segments, captions, clip_start, clip_end)
                 language_video = run_dir / f"clip_{clip_index:02d}_{target_language}.mp4"
                 export_progress = 48 + round(44 * (export_index + 0.55) / total_exports)
                 _set_clipper_phase(task_id, f"Clipper · exportando clip {clip_index}/{len(selected_windows)} · {target_language}", "Trabajando", "clipper.export.started", export_progress)
@@ -1290,7 +1329,14 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
         manifest_path = run_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         files = [str(transcript_path), *clip_files, str(manifest_path)]
-        summary = f"Clipper exportó {len(selected_windows) * len(target_languages)} vídeos ({len(selected_windows)} momentos × {len(target_languages)} idiomas)."
+        video_count = len(selected_windows) * len(target_languages)
+        video_word = "clip" if video_count == 1 else "clips"
+        moment_word = "momento" if len(selected_windows) == 1 else "momentos"
+        language_word = "idioma" if len(target_languages) == 1 else "idiomas"
+        summary = (
+            f"Clipper creó {video_count} {video_word} ({len(selected_windows)} {moment_word} "
+            f"× {len(target_languages)} {language_word})."
+        )
         finish_task_record(task_id, result=summary, files=files)
         with state_lock:
             if state.get("task_id") == task_id:
