@@ -244,7 +244,10 @@ var agent_selector_buttons: Dictionary = {}
 var camera_zoom := 1.0
 var camera_home_offset := Vector3(12.0,11.8,14.0)
 var camera_focus_point := Vector3(0,1.0,-0.2)
-var camera_fullscreen_before := false
+var camera_previous_window_mode := Window.MODE_MAXIMIZED
+var window_start_mode := "maximized"
+var preferred_window_size := Vector2i(1280,800)
+var window_start_mode_picker: OptionButton
 var active_notification_task := ""
 var context_panel: PanelContainer
 var context_agent_id := ""
@@ -272,6 +275,8 @@ func _ready() -> void:
 	load_agent_appearance_catalog()
 	load_ui_preferences()
 	get_window().min_size=Vector2i(1120,700)
+	get_window().size=preferred_window_size
+	get_window().mode=Window.MODE_MAXIMIZED if window_start_mode=="maximized" else Window.MODE_WINDOWED
 	get_tree().root.content_scale_aspect=Window.CONTENT_SCALE_ASPECT_EXPAND
 	get_tree().root.content_scale_factor=ui_scale_factor
 	get_window().size_changed.connect(save_ui_preferences)
@@ -2018,8 +2023,9 @@ func show_advanced_task() -> void:
 
 func toggle_focus_mode() -> void:
 	if not focus_mode_active:
-		camera_fullscreen_before=get_window().mode==Window.MODE_FULLSCREEN
-		if not camera_fullscreen_before: get_window().set_meta("previous_window_size",get_window().size)
+		camera_previous_window_mode=get_window().mode
+		if camera_previous_window_mode==Window.MODE_WINDOWED:
+			preferred_window_size=get_window().size
 		focus_mode_active=true
 		get_window().mode=Window.MODE_FULLSCREEN
 		work_panel_control.visible=false
@@ -2031,9 +2037,10 @@ func toggle_focus_mode() -> void:
 		focus_mode_active=false
 		work_panel_control.visible=true
 		chat_panel.visible=true
-		if not camera_fullscreen_before:
-			get_window().mode=Window.MODE_WINDOWED
-			get_window().size=get_window().get_meta("previous_window_size",Vector2i(1280,800))
+		if camera_previous_window_mode!=Window.MODE_FULLSCREEN:
+			get_window().mode=camera_previous_window_mode
+			if camera_previous_window_mode==Window.MODE_WINDOWED:
+				get_window().size=preferred_window_size
 	focus_mode_button.text="▣" if focus_mode_active else "⛶"
 	focus_mode_button.tooltip_text="Salir de pantalla completa" if focus_mode_active else "Pantalla completa"
 	update_hud_layout()
@@ -2086,15 +2093,20 @@ func load_ui_preferences() -> void:
 	var saved_windows: Variant=parsed.get("floating_window_rects",{})
 	if typeof(saved_windows)==TYPE_DICTIONARY:
 		floating_window_rects=saved_windows
+	window_start_mode=str(parsed.get("window_start_mode","maximized"))
+	if window_start_mode not in ["maximized","windowed"]:
+		window_start_mode="maximized"
 	var size_value: Variant=parsed.get("window_size",[])
 	if typeof(size_value)==TYPE_ARRAY and size_value.size()==2:
 		var saved_size:=Vector2i(int(size_value[0]),int(size_value[1]))
 		if saved_size.x>=1120 and saved_size.y>=700:
+			preferred_window_size=saved_size
 			get_window().size=saved_size
 
 func save_ui_preferences() -> void:
-	var window_size:=get_window().size
-	var data={"ui_scale":ui_scale_factor,"welcome_seen":welcome_seen,"window_size":[window_size.x,window_size.y]}
+	if get_window().mode==Window.MODE_WINDOWED:
+		preferred_window_size=get_window().size
+	var data={"ui_scale":ui_scale_factor,"welcome_seen":welcome_seen,"window_size":[preferred_window_size.x,preferred_window_size.y],"window_start_mode":window_start_mode}
 	data["floating_window_rects"]=floating_window_rects.duplicate(true)
 	if workspace_panel!=null:
 		data["workspace_rect"]=[workspace_panel.position.x,workspace_panel.position.y,workspace_panel.size.x,workspace_panel.size.y]
@@ -2134,7 +2146,28 @@ func _on_resolution_selected(index: int) -> void:
 	var sizes: Array[Vector2i]=[Vector2i(1280,800),Vector2i(1600,900),Vector2i(1920,1080)]
 	if index<0 or index>=sizes.size():
 		return
-	get_window().size=sizes[index]
+	window_start_mode="windowed"
+	if window_start_mode_picker!=null:
+		window_start_mode_picker.select(1)
+	get_window().mode=Window.MODE_WINDOWED
+	preferred_window_size=sizes[index]
+	get_window().size=preferred_window_size
+	update_hud_layout()
+	save_ui_preferences()
+
+func _on_window_start_mode_selected(index: int) -> void:
+	if window_start_mode_picker==null or index<0 or index>=window_start_mode_picker.item_count:
+		return
+	var selected_mode:=str(window_start_mode_picker.get_item_metadata(index))
+	if selected_mode not in ["maximized","windowed"]:
+		return
+	window_start_mode=selected_mode
+	if selected_mode=="maximized":
+		get_window().size=preferred_window_size
+		get_window().mode=Window.MODE_MAXIMIZED
+	else:
+		get_window().mode=Window.MODE_WINDOWED
+		get_window().size=preferred_window_size
 	update_hud_layout()
 	save_ui_preferences()
 
@@ -2289,7 +2322,18 @@ func show_settings_category(category: String) -> void:
 			add_settings_text("Las propuestas de código solicitan confirmación y Publisher mantiene los borradores en espera de tu decisión.",false)
 		"Apariencia":
 			add_settings_heading("Apariencia")
-			add_settings_text("Los cambios de resolución y escala se guardan localmente en este perfil.")
+			add_settings_text("El modo de ventana y la resolución se guardan localmente en este perfil.")
+			var window_mode_label:=Label.new()
+			window_mode_label.text="Modo de ventana al iniciar"
+			settings_content.add_child(window_mode_label)
+			window_start_mode_picker=OptionButton.new()
+			window_start_mode_picker.add_item("Ventana maximizada")
+			window_start_mode_picker.set_item_metadata(0,"maximized")
+			window_start_mode_picker.add_item("Ventana normal")
+			window_start_mode_picker.set_item_metadata(1,"windowed")
+			window_start_mode_picker.select(0 if window_start_mode=="maximized" else 1)
+			window_start_mode_picker.item_selected.connect(_on_window_start_mode_selected)
+			settings_content.add_child(window_start_mode_picker)
 			var resolution_label:=Label.new()
 			resolution_label.text="Resolución de ventana"
 			settings_content.add_child(resolution_label)

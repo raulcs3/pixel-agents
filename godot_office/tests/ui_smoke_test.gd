@@ -260,6 +260,15 @@ func run_ui_smoke_test() -> void:
 		if content == null or content.get_child_count() == 0:
 			fail("La categoría de ajustes %s no mostró contenido." % category)
 			return
+		if category=="Apariencia":
+			var mode_picker:=app.get("window_start_mode_picker") as OptionButton
+			var saved_mode:=str(app.get("window_start_mode"))
+			if mode_picker==null or mode_picker.item_count!=2 or mode_picker.get_item_metadata(0)!="maximized" or mode_picker.get_item_metadata(1)!="windowed":
+				fail("Apariencia no ofrece las opciones de ventana maximizada y normal.")
+				return
+			if saved_mode not in ["maximized","windowed"] or mode_picker.selected!=(0 if saved_mode=="maximized" else 1):
+				fail("El ajuste de inicio no refleja el modo de ventana guardado.")
+				return
 	for size in WINDOW_SIZES:
 		root.size = size
 		await process_frame

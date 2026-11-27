@@ -29,6 +29,7 @@ El vídeo de referencia muestra un roster compacto, chat por agente, operaciones
 - Errores se muestran dentro de «En revisión» con etiqueta de estado, porque el Kanban solicitado tiene cuatro columnas. Los cierres omitidos se presentan en «Completado» y mantienen su estado original visible.
 - Adjuntos y micrófono siguen desactivados al no existir un flujo backend real para esas entradas.
 - El Centro es el primer panel con marco móvil/redimensionable; aún no se ha convertido cada diálogo y herramienta existente en una ventana movible común.
+- Desde 9.4, la ventana se inicia maximizada por defecto; Apariencia permite elegir ventana normal. La pantalla completa real restaura el modo y el tamaño anteriores.
 - La postura revisada se cargó en Godot sin errores de escena. Queda la inspección visual interactiva prolongada de rutas y animaciones en la oficina real; el arranque headless no demuestra por sí solo que no exista ninguna colisión visual en tiempo de ejecución.
 
 ## Revisión posterior · navegación y cierre

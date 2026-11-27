@@ -171,4 +171,5 @@ Fases completadas: auditoría; shell adaptable y paneles; acciones guiadas y cha
 - El smoke test de UI confirma navegación directa al Kanban, cierre del Centro, protección de clics y movimiento/redimensionado del marco. El smoke test de navegación termina con `NAVIGATION_SMOKE_OK`, incluida la separación de sillas y compañeros.
 - Se exportó `release/Pixel Agents - Clipper Phase 9.3.exe`; inspección visual confirmó etiquetas legibles y separadas para Zenith, Nexa y Milo en la oficina.
 - El posicionamiento en pantalla de las etiquetas evita su solapamiento cuando los agentes se agrupan.
+- Fase 9.4: la aplicación inicia en una ventana maximizada por defecto; Apariencia permite elegir ventana maximizada o normal y conserva la resolución anterior al usar pantalla completa real.
 - Releases: 9.3, 9.2 y 9.1 son las tres versiones recientes. 9.0 y 7.0 siguen en la carpeta porque las aplicaciones están abiertas y Windows bloquea sus ejecutables.
