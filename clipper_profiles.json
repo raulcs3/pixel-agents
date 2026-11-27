@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "tiktok",
+      "name": "TikTok",
+      "built_in": true,
+      "settings": {
+        "aspect_ratio": "9:16",
+        "resolution": "1080p",
+        "clip_count": 3,
+        "clip_duration_seconds": 20,
+        "languages": [
+          "es"
+        ],
+        "output_directory": "",
+        "subtitles_enabled": true,
+        "subtitle_style": "bold",
+        "subtitle_size": "large",
+        "subtitle_position": "bottom",
+        "export_format": "mp4",
+        "edit_style": "hook_first",
+        "edit_pace": "fast",
+        "reference_style_id": "",
+        "music_file": "",
+        "music_volume": 0.12
+      }
+    },
+    {
+      "id": "youtube_shorts",
+      "name": "YouTube Shorts",
+      "built_in": true,
+      "settings": {
+        "aspect_ratio": "9:16",
+        "resolution": "1080p",
+        "clip_count": 3,
+        "clip_duration_seconds": 30,
+        "languages": [
+          "es"
+        ],
+        "output_directory": "",
+        "subtitles_enabled": true,
+        "subtitle_style": "classic",
+        "subtitle_size": "large",
+        "subtitle_position": "bottom",
+        "export_format": "mp4",
+        "edit_style": "hook_first",
+        "edit_pace": "fast",
+        "reference_style_id": "",
+        "music_file": "",
+        "music_volume": 0.12
+      }
+    },
+    {
+      "id": "instagram_reels",
+      "name": "Instagram Reels",
+      "built_in": true,
+      "settings": {
+        "aspect_ratio": "9:16",
+        "resolution": "1080p",
+        "clip_count": 3,
+        "clip_duration_seconds": 30,
+        "languages": [
+          "es"
+        ],
+        "output_directory": "",
+        "subtitles_enabled": true,
+        "subtitle_style": "boxed",
+        "subtitle_size": "medium",
+        "subtitle_position": "bottom",
+        "export_format": "mp4",
+        "edit_style": "spread",
+        "edit_pace": "balanced",
+        "reference_style_id": "",
+        "music_file": "",
+        "music_volume": 0.12
+      }
+    },
+    {
+      "id": "custom-2ebc2a591b2e",
+      "name": "Perfil de prueba",
+      "built_in": false,
+      "settings": {
+        "aspect_ratio": "9:16",
+        "resolution": "1080p",
+        "clip_count": 3,
+        "clip_duration_seconds": 20,
+        "languages": [
+          "es"
+        ],
+        "output_directory": "",
+        "subtitles_enabled": true,
+        "subtitle_style": "bold",
+        "subtitle_size": "large",
+        "subtitle_position": "bottom",
+        "export_format": "mp4",
+        "edit_style": "hook_first",
+        "edit_pace": "fast",
+        "reference_style_id": "",
+        "music_file": "",
+        "music_volume": 0.12
+      }
+    }
+  ],
+  "default_profile_id": "tiktok"
+}

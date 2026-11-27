@@ -1,6 +1,6 @@
 extends Node3D
 
-const API_URL := "http://127.0.0.1:8768/api/status"
+const API_URL := "http://127.0.0.1:8774/api/status"
 const AGENT_APPEARANCE_CATALOG := "res://data/catalogs/agent_appearances.json"
 const FREE_TEAM_AGENT_IDS: Array[String] = ["news", "presenter", "publisher"]
 const FREE_TEAM_AGENT_DEFAULTS := {
@@ -48,6 +48,78 @@ var clip_count_picker: OptionButton
 var clip_duration_picker: OptionButton
 var clip_language_es: CheckBox
 var clip_language_en: CheckBox
+var clipper_aspect_picker: OptionButton
+var clipper_resolution_picker: OptionButton
+var clipper_subtitles_enabled: CheckBox
+var clipper_subtitle_style_picker: OptionButton
+var clipper_subtitle_size_picker: OptionButton
+var clipper_subtitle_position_picker: OptionButton
+var clipper_edit_style_picker: OptionButton
+var clipper_edit_pace_picker: OptionButton
+var clipper_export_format_picker: OptionButton
+var clipper_music_volume_slider: HSlider
+var clipper_music_file := ""
+var clipper_music_label: Label
+var clipper_music_dialog: FileDialog
+var clipper_profile_picker: OptionButton
+var clipper_profiles_status: Label
+var clipper_profiles_request: HTTPRequest
+var clipper_profiles_data: Array[Dictionary]=[]
+var clipper_default_profile_id := "tiktok"
+var clipper_selected_profile_id := ""
+var clipper_profile_name_dialog: ConfirmationDialog
+var clipper_profile_name_input: LineEdit
+var clipper_profile_name_action := "create"
+var clipper_profile_delete_dialog: ConfirmationDialog
+var clipper_reference_picker: OptionButton
+var clipper_reference_style_picker: OptionButton
+var clipper_reference_file_dialog: FileDialog
+var clipper_reference_name_input: LineEdit
+var clipper_reference_instructions_input: TextEdit
+var clipper_reference_file_label: Label
+var clipper_reference_status: Label
+var clipper_reference_request: HTTPRequest
+var clipper_references_data: Array[Dictionary]=[]
+var clipper_reference_filename := ""
+var clipper_selected_reference_id := ""
+var clipper_reference_style_id := ""
+var clipper_preferences_status: Label
+var clipper_preferences_save_button: Button
+var clipper_profile_request: HTTPRequest
+var clipper_profile_retry_after_msec := 0
+var clipper_profile_data: Dictionary = {}
+var clipper_profile_error := ""
+var clipper_profile_loading := false
+var clipper_profile_save_after_load := false
+var clipper_settings_dirty := false
+var clipper_personal_card: VBoxContainer
+var clipper_experience_label: Label
+var clipper_experience_bar: ProgressBar
+var clipper_task_stats_label: Label
+var clipper_personality_label: Label
+var clipper_skills_label: Label
+var clipper_preferences_pending_run := false
+var clipper_talent_window: Window
+var clipper_talent_list: VBoxContainer
+var clipper_talent_summary: Label
+var clipper_automation_window: Window
+var clipper_automation_request: HTTPRequest
+var clipper_automation_list: VBoxContainer
+var clipper_automation_status: Label
+var clipper_automation_name: LineEdit
+var clipper_automation_source: LineEdit
+var clipper_automation_destination: LineEdit
+var clipper_automation_profile: OptionButton
+var clipper_automation_interval: OptionButton
+var clipper_automation_count: OptionButton
+var clipper_automation_age: SpinBox
+var clipper_automation_mode: OptionButton
+var clipper_automation_directory_dialog: FileDialog
+var clipper_automation_directory_target := "source"
+var clipper_automation_edit_id := ""
+var clipper_automation_data: Array[Dictionary] = []
+var clipper_automation_pending: Array[Dictionary] = []
+var clipper_pending_job_settings: Dictionary = {}
 var clip_source_label: Label
 var clipper_summary_label: Label
 var clipper_generate_button: Button
@@ -84,8 +156,43 @@ var chat_input: LineEdit
 var chat_hint: Label
 var chat_request: HTTPRequest
 var chat_rendered_signature := ""
-var startup_chat_clear_requested := false
-var startup_chat_clear_complete := false
+var workspace_panel: PanelContainer
+var workspace_tabs: TabContainer
+var workspace_agent_list: VBoxContainer
+var workspace_agent_detail: VBoxContainer
+var workspace_chat_transcript: RichTextLabel
+var workspace_chat_input: LineEdit
+var workspace_chat_hint: Label
+var workspace_chat_session_picker: OptionButton
+var workspace_tasks_panel: HBoxContainer
+var workspace_task_columns: Dictionary = {}
+var workspace_task_summary: Label
+var workspace_ops_summary: Label
+var workspace_kanban_summary: Label
+var workspace_ops_events_list: VBoxContainer
+var workspace_events_list: VBoxContainer
+var workspace_marketplace_list: VBoxContainer
+var workspace_analytics_label: Label
+var workspace_status_label: Label
+var workspace_chat_signature := ""
+var workspace_chat_sessions_request: HTTPRequest
+var workspace_button: MenuButton
+var hud_root_control: Control
+var workspace_transition_tween: Tween
+var workspace_saved_rect := Rect2()
+var workspace_dragging := false
+var workspace_resizing := false
+var workspace_drag_offset := Vector2.ZERO
+var workspace_resize_start_mouse := Vector2.ZERO
+var workspace_resize_start_size := Vector2.ZERO
+var floating_window_rects: Dictionary = {}
+var floating_drag_panel: Control
+var floating_drag_key := ""
+var floating_drag_offset := Vector2.ZERO
+var floating_resize_panel: Control
+var floating_resize_key := ""
+var floating_resize_start_mouse := Vector2.ZERO
+var floating_resize_start_size := Vector2.ZERO
 var agent_activity_labels: Dictionary = {}
 var task_history_label: Label
 var roster_button: Button
@@ -131,6 +238,9 @@ var navigation_status_label: Label
 var notification_panel: PanelContainer
 var notification_label: Label
 var notification_button: Button
+var agent_selector_panel: PanelContainer
+var agent_selector_row: HBoxContainer
+var agent_selector_buttons: Dictionary = {}
 var camera_zoom := 1.0
 var camera_home_offset := Vector3(12.0,11.8,14.0)
 var camera_focus_point := Vector3(0,1.0,-0.2)
@@ -151,6 +261,11 @@ var current_status := "idle"
 var latest_api_data: Dictionary = {}
 var animation_time := 0.0
 var runtime_agent_specs: Array[Dictionary]=[]
+var motion_owner_id := ""
+var break_reservation_agent_id := ""
+var welcome_panel: PanelContainer
+var welcome_label: Label
+var welcome_complete := false
 
 func _ready() -> void:
 	randomize()
@@ -161,9 +276,12 @@ func _ready() -> void:
 	get_tree().root.content_scale_factor=ui_scale_factor
 	get_window().size_changed.connect(save_ui_preferences)
 	build_scene()
+	apply_default_agent_roster()
+	start_welcome_sequence()
 	build_room_signs()
 	setup_api()
 	request_status()
+	request_clipper_profile(false)
 
 func load_agent_appearance_catalog() -> void:
 	var fallback: Dictionary={"appearance_id":"default", "tier":"free", "skin":"c98461", "hair":"332b42", "shirt":"3c7189", "pants":"354253", "accent":"e4c95e", "glasses":false, "style":"short"}
@@ -185,33 +303,127 @@ func load_agent_appearance_catalog() -> void:
 			profile.merge(appearance,true)
 		runtime_agent_specs.append(profile)
 
+func _update_agent_tag_layout() -> void:
+	if camera==null or not is_instance_valid(camera):
+		return
+	var viewport_size:=get_viewport().get_visible_rect().size
+	if viewport_size.y<=0.0:
+		return
+	var pixels_per_unit_base:=viewport_size.y/(2.0*tan(deg_to_rad(camera.fov*0.5)))
+	var placed: Array[Vector2]=[]
+	for agent in agents:
+		if not bool(agent.get("active",true)) or not is_instance_valid(agent.get("actor")) or not is_instance_valid(agent.get("tag")):
+			continue
+		var actor: Node3D=agent["actor"]
+		var tag: Label3D=agent["tag"]
+		var anchor:=actor.global_position+Vector3(0,2.72,0)
+		var distance:=maxf(camera.global_position.distance_to(anchor),0.1)
+		var pixels_per_unit:=pixels_per_unit_base/distance
+		var vertical_offset_px:=0.0
+		var screen_point:=camera.unproject_position(anchor)
+		var candidate:=screen_point
+		var attempts:=0
+		while attempts<placed.size()+1:
+			var overlaps:=false
+			for occupied in placed:
+				if absf(candidate.x-occupied.x)<190.0 and absf(candidate.y-occupied.y)<30.0:
+					overlaps=true
+					break
+			if not overlaps:
+				break
+			vertical_offset_px+=32.0
+			candidate=screen_point-Vector2(0,vertical_offset_px)
+			attempts+=1
+		placed.append(candidate)
+		tag.global_position=anchor+camera.global_basis.y*(vertical_offset_px/maxf(pixels_per_unit,1.0))
 func _process(delta: float) -> void:
 	animation_time += delta
+	_update_agent_tag_layout()
 	for agent in agents:
 		if not bool(agent.get("active",true)):
 			continue
-		var moving: bool = ["walking", "to-desk", "break-travel", "returning"].has(agent["mode"])
+		var moving: bool = ["walking", "roaming", "to-desk", "break-travel", "returning"].has(agent["mode"])
+		var actor: Node3D=agent["actor"]
 		for i in range(agent["legs"].size()):
 			var leg: MeshInstance3D = agent["legs"][i]
-			leg.rotation.z = sin(animation_time * 8.0 + float(i) * PI) * 0.12 if moving else 0.0
+			leg.rotation.x = sin(animation_time * 8.0 + float(i) * PI) * 0.17 if moving else (PI/2.0 if bool(agent.get("seated",false)) else 0.0)
+			leg.rotation.z = sin(animation_time * 8.0 + float(i) * PI) * 0.025 if moving else 0.0
 		for i in range(agent["arms"].size()):
 			var arm: MeshInstance3D = agent["arms"][i]
-			if moving:
-				arm.rotation.z = sin(animation_time * 8.0 + float(i + 1) * PI) * 0.10
+			if agent["mode"]=="greeting":
+				arm.rotation.x=0.15
+				arm.rotation.z=(0.9 if i==1 else -0.55)+sin(animation_time*8.0+float(i)*PI)*0.24
+			elif moving:
+				arm.rotation.x = sin(animation_time * 8.0 + float(i + 1) * PI) * 0.13
+				arm.rotation.z = sin(animation_time * 8.0 + float(i + 1) * PI) * 0.035
 			elif agent["mode"]=="working":
-				arm.rotation.z=sin(animation_time*10.0+float(i)*PI)*0.055
+				arm.rotation.x=0.55+sin(animation_time*2.0+float(i)*PI)*0.025
+			elif agent["mode"] in ["available","on-break"]:
+				arm.rotation.x=0.55+sin(animation_time*1.8+float(i)*PI)*0.025
+		if moving:
+			var facing: Vector3=agent.get("facing_direction",Vector3.ZERO)
+			if facing.length()>0.01:
+				var target_yaw:=atan2(-facing.x,-facing.z)
+				actor.rotation.y=lerp_angle(actor.rotation.y,target_yaw,minf(1.0,delta*6.5))
+		if agent["cup"].visible:
+			agent["cup"].position.y=0.92+sin(animation_time*2.0)*0.018
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		if floating_drag_panel!=null and is_instance_valid(floating_drag_panel):
+			floating_drag_panel.global_position=event.global_position-floating_drag_offset
+			_clamp_floating_window(floating_drag_panel,Vector2(260,180))
+			get_viewport().set_input_as_handled()
+			return
+		if floating_resize_panel!=null and is_instance_valid(floating_resize_panel):
+			floating_resize_panel.size=floating_resize_start_size+(event.global_position-floating_resize_start_mouse)
+			_clamp_floating_window(floating_resize_panel,_floating_window_min_size(floating_resize_key))
+			get_viewport().set_input_as_handled()
+			return
+		if workspace_dragging and workspace_panel!=null:
+			workspace_panel.position=event.global_position-workspace_drag_offset
+			_clamp_workspace_rect()
+			get_viewport().set_input_as_handled()
+			return
+		if workspace_resizing and workspace_panel!=null:
+			workspace_panel.size=workspace_resize_start_size+(event.global_position-workspace_resize_start_mouse)
+			_clamp_workspace_rect()
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventMouseButton and not event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+		if floating_drag_panel!=null or floating_resize_panel!=null:
+			_finish_floating_window_interaction()
+			get_viewport().set_input_as_handled()
+			return
+		if workspace_dragging or workspace_resizing:
+			workspace_dragging=false
+			workspace_resizing=false
+			_clamp_workspace_rect()
+			save_ui_preferences()
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		if settings_overlay!=null and settings_overlay.visible:
+			settings_overlay.hide()
+			get_viewport().set_input_as_handled()
+			return
+		if workspace_panel!=null and workspace_panel.visible:
+			toggle_agent_workspace()
+			get_viewport().set_input_as_handled()
+			return
+		if roster_panel!=null and roster_panel.visible:
+			roster_panel.hide()
+			get_viewport().set_input_as_handled()
+			return
+		if context_panel!=null and context_panel.visible:
+			context_panel.hide()
+			get_viewport().set_input_as_handled()
+			return
 	if not (event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]):
 		return
-	if work_panel_control != null and work_panel_control.get_global_rect().has_point(event.position):
-		return
-	if top_bar_panel!=null and top_bar_panel.get_global_rect().has_point(event.position):
-		return
-	if roster_button != null and roster_button.get_global_rect().has_point(event.position):
-		return
-	if roster_panel != null and roster_panel.visible and roster_panel.get_global_rect().has_point(event.position):
-		return
+	for ui_control in [work_panel_control,top_bar_panel,roster_panel,context_panel,agent_selector_panel,workspace_panel,notification_panel,welcome_panel,chat_panel,settings_overlay]:
+		if ui_control!=null and is_instance_valid(ui_control) and ui_control.visible and ui_control.get_global_rect().has_point(event.position):
+			return
 	context_panel.hide()
 	var agent_id := agent_at_screen(event.position)
 	if agent_id.is_empty():
@@ -262,8 +474,14 @@ func show_agent_context(agent_id: String, screen_position: Vector2) -> void:
 			break
 	for child in context_panel.get_child(0).get_children():
 		if child is Label and child.name=="Agente del menú":
-			child.text="ACCIONES · "+str(spec.get("name",agent_id)).to_upper()
-	var panel_size:=Vector2(245,148)
+			var recent: String="Sin actividad registrada todavía."
+			for task in latest_api_data.get("task_history",[]):
+				if str(task.get("agent_id",""))==agent_id:
+					recent=str(task.get("task","Actividad reciente"))
+					if recent.length()>72: recent=recent.substr(0,69)+"…"
+					break
+			child.text=str(spec.get("name",agent_id)).to_upper()+" · "+str(spec.get("role","AGENTE"))+"\n●  "+_workspace_status_for(agent_id)+"\nÚltima actividad: "+recent
+	var panel_size:=Vector2(245,205)
 	var viewport_size:=get_viewport().get_visible_rect().size
 	context_panel.position=Vector2(
 		clampf(screen_position.x+10,8,viewport_size.x-panel_size.x-8),
@@ -295,7 +513,11 @@ func order_break(agent_id: String, kind: String) -> void:
 		if agent["mode"]=="on-break" or agent["mode"]=="break-travel":
 			phase_label.text=str(agent["name"])+" ya está en una pausa."
 			return
-		begin_break(agent,kind)
+		if break_reservation_agent_id!="" and break_reservation_agent_id!=agent_id:
+			requested_breaks[agent_id]=kind
+			phase_label.text="La pausa se pondrá en cola; solo un agente usa las zonas de descanso a la vez."
+			return
+		begin_break(agent,kind,false)
 		phase_label.text="Orden enviada · "+("Va por café" if kind=="cafe" else "Va a la sala de descanso")
 		return
 
@@ -498,9 +720,7 @@ func build_scene() -> void:
 	# Tabiques con hueco central para circular entre las tres estancias.
 	box(self, "Tabique oeste superior", Vector3(0.16,2.45,4.15), Vector3(2.35,1.22,-2.92), Color("222d39"))
 	box(self, "Tabique oeste inferior", Vector3(0.16,2.45,4.15), Vector3(2.35,1.22,2.92), Color("222d39"))
-	# Apertura de paso de 70 cm para que los personajes puedan cruzar la pared.
-	box(self, "Tabique café · tramo oeste", Vector3(0.15,2.3,0.14), Vector3(2.435,1.15,0.12), Color("222d39"))
-	box(self, "Tabique café · tramo este", Vector3(0.15,2.3,0.14), Vector3(3.285,1.15,0.12), Color("222d39"))
+	# El hueco central del tabique queda despejado; los antiguos topes atravesaban la ruta del enlace.
 	box(self, "Tabique descanso", Vector3(1.0,2.3,0.14), Vector3(5.55,1.15,0.12), Color("222d39"))
 	build_routes()
 	build_office_decor()
@@ -511,9 +731,8 @@ func build_scene() -> void:
 		var spec: Dictionary = runtime_agent_specs[i]
 		var station: Dictionary = make_station(spec)
 		var avatar: Dictionary = make_character(spec)
-		var start_node: String = str(spec["start"])
 		var actor: Node3D = avatar["root"]
-		actor.position = station["seat"]
+		actor.position = station["standby"]
 		add_child(actor)
 		var timer := Timer.new()
 		timer.one_shot = true
@@ -522,25 +741,26 @@ func build_scene() -> void:
 			"id":str(spec["id"]), "name":str(spec["name"]), "spec":spec, "slot_spec":spec.duplicate(true), "active":true,
 			"actor":actor, "station":station, "legs":avatar["legs"], "shoes":avatar["shoes"],
 			"arms":avatar["arms"], "tag":avatar["tag"], "cup":avatar["cup"], "ring":avatar["ring"],
-			"node":start_node, "previous":"", "mode":"available", "steps":0,
+		"node":str(station["standby_node"]), "previous":"", "mode":"available", "steps":0,
 			"generation":0, "timer":timer, "tween":null, "navigation":null,
-			"last_status":"idle", "last_task_id":"", "last_notification_task_id":""
+		"last_status":"idle", "last_task_id":"", "last_notification_task_id":"",
+		"ambient_break":false, "ambient_trips":0, "facing_direction":Vector3.ZERO, "seated":false
 		}
 		var nav_agent:=NavigationAgent3D.new()
 		nav_agent.name="Navegación · "+str(spec["name"])
-		nav_agent.radius=0.24
+		nav_agent.radius=0.28
 		nav_agent.height=1.85
 		nav_agent.path_desired_distance=0.20
 		nav_agent.target_desired_distance=0.24
 		nav_agent.path_height_offset=0.225
 		nav_agent.avoidance_enabled=false
-		nav_agent.neighbor_distance=2.0
+		nav_agent.neighbor_distance=2.2
 		nav_agent.max_neighbors=8
-		nav_agent.time_horizon_agents=1.2
-		nav_agent.max_speed=1.35
+		nav_agent.time_horizon_agents=1.6
+		nav_agent.max_speed=1.05
 		actor.add_child(nav_agent)
 		agent["navigation"]=nav_agent
-		set_agent_pose(agent,true)
+		set_agent_pose(agent,false)
 		add_agent_picker(agent)
 		timer.timeout.connect(_on_idle_timeout.bind(agent))
 		agents.append(agent)
@@ -559,6 +779,8 @@ func build_scene() -> void:
 	get_viewport().physics_object_picking=true
 	build_hud()
 	create_notification_hud()
+	create_agent_selector_hud()
+	create_welcome_hud()
 
 func build_room_signs() -> void:
 	add_room_sign("SALA DE\nAGENTES",Vector2(0.20,0.30),"x",-5.88,2.35,0.88,Color("f0d4aa"))
@@ -595,25 +817,26 @@ func add_room_sign(text: String, screen_ratio: Vector2, wall_axis: String, wall_
 
 func build_routes() -> void:
 	route_points = {
-		"north_west":Vector3(-5.25,0,-4.25), "north_east":Vector3(1.65,0,-4.25),
+		"north_west":Vector3(-4.6,0,-4.25), "north_east":Vector3(1.65,0,-4.25),
 		"east_mid":Vector3(1.65,0,-0.72), "east_south":Vector3(1.65,0,3.65),
-		"south_west":Vector3(-5.25,0,3.65), "west_mid":Vector3(-5.25,0,-0.72),
+		"south_west":Vector3(-4.6,0,3.65), "west_mid":Vector3(-4.6,0,-0.72),
 		"door_office":Vector3(2.02,0,0.0), "door_cafe":Vector3(2.75,0,0.28),
 		"door_lounge":Vector3(2.75,0,-0.28),
 		"cafe_lane":Vector3(2.82,0,3.35), "cafe_stop":Vector3(2.85,0,3.42),
-		"lounge_lane":Vector3(2.82,0,-1.0), "lounge_left":Vector3(3.12,0,-2.78),
+		"lounge_lane":Vector3(2.82,0,-1.0), "lounge_approach":Vector3(3.12,0,-1.0),
+		"lounge_left":Vector3(3.12,0,-2.78), "lounge_stop_lane":Vector3(3.12,0,-3.05),
 		"lounge_right":Vector3(5.55,0,-1.0), "lounge_stop":Vector3(4.9,0,-3.05)
 	}
 	route_graph.clear()
 	for point_name in route_points.keys():
 		route_graph[point_name] = []
 	for edge in [
-		["north_west","north_east"], ["north_east","east_mid"], ["east_mid","east_south"],
-		["east_south","south_west"], ["south_west","west_mid"], ["west_mid","north_west"],
+		["north_east","east_mid"], ["west_mid","south_west"],
 		["east_mid","door_office"], ["door_office","door_cafe"], ["door_office","door_lounge"],
 		["door_cafe","cafe_lane"], ["cafe_lane","cafe_stop"],
 		["door_lounge","lounge_lane"], ["lounge_lane","lounge_left"],
-		["lounge_lane","lounge_right"], ["lounge_right","lounge_stop"]
+		["lounge_lane","lounge_approach"], ["lounge_approach","lounge_stop_lane"],
+		["lounge_stop_lane","lounge_stop"], ["lounge_stop_lane","lounge_left"]
 	]:
 		connect_route(str(edge[0]),str(edge[1]))
 
@@ -661,7 +884,6 @@ func build_office_decor() -> void:
 		var z: float = -1.3 + float(i%6)*0.29
 		var y: float = 0.59 + float(i/6)*0.57
 		box(self,"Libro",Vector3(0.18,0.32,0.12),Vector3(-5.20,y,z),[Color("bd7451"),Color("d1af69"),Color("477c79"),Color("516991")][i%4])
-	make_plant(Vector3(-5.0,0,4.15))
 	make_plant(Vector3(1.15,0,-3.95))
 	make_plant(Vector3(-4.95,0,-3.75))
 
@@ -687,10 +909,16 @@ func make_station(spec: Dictionary) -> Dictionary:
 	box(root,"Teclado",Vector3(0.58,0.05,0.19),Vector3(0,1.10,0.12),Color("292e35"))
 	box(root,"Taza",Vector3(0.14,0.15,0.14),Vector3(0.58,1.16,0.08),Color(str(spec["accent"])))
 	var seat_position := Vector3(desk_position.x,0,desk_position.y+1.08)
+	var standby_position := seat_position+Vector3(0.72,0,0)
 	var chair := make_chair(self,seat_position,Color("3d5661"))
 	var access_node := "lane_"+str(spec["id"])
+	var standby_node := "standby_"+str(spec["id"])
+	var access_point: Vector3=route_points[access_node]
+	route_points[standby_node]=Vector3(standby_position.x,0,access_point.z)
+	route_graph[standby_node]=[]
+	connect_route(access_node,standby_node)
 	return {"root":root,"monitor":monitor,"screen":screen,"screen_ui":screen_ui,"chair":chair,
-		"seat":Vector3(desk_position.x,0,desk_position.y+1.08),"access":access_node,"screen_home":Color("244c61")}
+		"seat":seat_position,"standby":standby_position,"standby_node":standby_node,"access":access_node,"screen_home":Color("244c61")}
 
 func build_monitor_visuals(parent: Node3D, spec: Dictionary) -> void:
 	var role_id:=str(spec.get("id",""))
@@ -714,7 +942,9 @@ func make_chair(parent: Node3D, at: Vector3, color: Color) -> Node3D:
 	parent.add_child(chair)
 	cylinder(chair,"Base silla",0.31,0.07,Vector3(0,0.27,0),Color("252b34"))
 	box(chair,"Columna",Vector3(0.11,0.35,0.11),Vector3(0,0.47,0),Color("3c4650"))
-	box(chair,"Asiento",Vector3(0.59,0.14,0.54),Vector3(0,0.70,0.05),color)
+	# La parte superior del asiento queda alineada con la base del torso del avatar;
+	# así el asiento sostiene la postura sin atravesar el cuerpo.
+	box(chair,"Asiento",Vector3(0.59,0.14,0.54),Vector3(0,0.64,0.05),color)
 	box(chair,"Respaldo",Vector3(0.56,0.72,0.14),Vector3(0,1.08,0.31),color.darkened(0.12))
 	for x in [-0.24,0.24]:
 		box(chair,"Reposabrazos",Vector3(0.09,0.09,0.42),Vector3(x,0.86,0.04),Color("59616a"))
@@ -849,7 +1079,10 @@ func add_agent_picker(agent: Dictionary) -> void:
 
 func _on_agent_input_event(_camera: Camera3D, event: InputEvent, _position: Vector3, _normal: Vector3, _shape_index: int, agent: Dictionary) -> void:
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
-		set_selected_agent(str(agent["id"]))
+		var agent_id:=str(agent["id"])
+		set_selected_agent(agent_id)
+		var screen_point:=camera.unproject_position(agent["actor"].global_position+Vector3(0,2.0,0))
+		show_agent_context(agent_id,screen_point)
 
 func set_selected_agent(agent_id: String, sync_api: bool=true) -> void:
 	var is_valid:=false
@@ -869,6 +1102,9 @@ func set_selected_agent(agent_id: String, sync_api: bool=true) -> void:
 		else:
 			agent["tag"].outline_size=4
 	update_selected_agent_card()
+	update_agent_selector_selection()
+	if workspace_panel!=null and workspace_panel.visible:
+		render_agent_workspace()
 	if sync_api:
 		send_selection(agent_id)
 
@@ -896,10 +1132,11 @@ func create_notification_hud() -> void:
 	if hud_root==null: return
 	notification_panel=PanelContainer.new()
 	notification_panel.name="Aviso temporal"
-	notification_panel.anchor_left=0.39
-	notification_panel.anchor_right=0.62
-	notification_panel.anchor_top=0.105
-	notification_panel.anchor_bottom=0.18
+	notification_panel.z_index=55
+	notification_panel.anchor_left=0.29
+	notification_panel.anchor_right=0.70
+	notification_panel.anchor_top=0.225
+	notification_panel.anchor_bottom=0.295
 	notification_panel.custom_minimum_size=Vector2(0,58)
 	notification_panel.add_theme_stylebox_override("panel",make_panel_style(Color("111923"),Color("436b5a")))
 	notification_panel.visible=false
@@ -930,6 +1167,198 @@ func create_notification_hud() -> void:
 		if notification_panel!=null: notification_panel.hide()
 	)
 	notification_panel.set_meta("timer",timer)
+
+func create_agent_selector_hud() -> void:
+	var hud_root:=get_node_or_null("HUD · API real/Superficie de interfaz") as Control
+	if hud_root==null: return
+	agent_selector_panel=PanelContainer.new()
+	agent_selector_panel.name="Selector rápido de agentes"
+	agent_selector_panel.anchor_left=0.275
+	agent_selector_panel.anchor_right=0.485
+	agent_selector_panel.anchor_top=0.125
+	agent_selector_panel.anchor_bottom=0.205
+	agent_selector_panel.custom_minimum_size=Vector2(0,66)
+	agent_selector_panel.add_theme_stylebox_override("panel",make_panel_style(Color("111923",0.96),Color("b9824b")))
+	hud_root.add_child(agent_selector_panel)
+	agent_selector_row=HBoxContainer.new()
+	agent_selector_row.add_theme_constant_override("separation",4)
+	agent_selector_panel.add_child(agent_selector_row)
+	refresh_agent_selector()
+
+func make_agent_portrait(spec: Dictionary) -> Texture2D:
+	var image:=Image.create_empty(48,48,false,Image.FORMAT_RGBA8)
+	image.fill(Color("213544"))
+	var skin:=Color(str(spec.get("skin","c98461")))
+	var hair:=Color(str(spec.get("hair","25252c")))
+	var shirt:=Color(str(spec.get("shirt","287b9d")))
+	image.fill_rect(Rect2i(10,7,28,26),hair)
+	image.fill_rect(Rect2i(13,13,22,21),skin)
+	image.fill_rect(Rect2i(10,13,4,8),skin)
+	image.fill_rect(Rect2i(34,13,4,8),skin)
+	image.fill_rect(Rect2i(13,12,22,4),hair)
+	image.fill_rect(Rect2i(18,21,3,3),Color("201e25"))
+	image.fill_rect(Rect2i(27,21,3,3),Color("201e25"))
+	if bool(spec.get("glasses",false)):
+		image.fill_rect(Rect2i(16,20,8,2),Color("202a31"))
+		image.fill_rect(Rect2i(25,20,8,2),Color("202a31"))
+	image.fill_rect(Rect2i(20,33,8,5),skin)
+	image.fill_rect(Rect2i(8,38,32,10),shirt)
+	return ImageTexture.create_from_image(image)
+
+func refresh_agent_selector() -> void:
+	if agent_selector_row==null: return
+	for child in agent_selector_row.get_children():
+		agent_selector_row.remove_child(child)
+		child.queue_free()
+	agent_selector_buttons.clear()
+	for agent in agents:
+		if not bool(agent.get("active",false)): continue
+		var agent_id:=str(agent["id"])
+		var spec: Dictionary=agent["spec"]
+		var button:=Button.new()
+		button.custom_minimum_size=Vector2(108,54)
+		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		button.tooltip_text="Seleccionar a "+str(spec.get("name","Agente"))+" · "+str(spec.get("role",""))
+		button.add_theme_stylebox_override("normal",make_panel_style(Color("17212c"),Color("35495b")))
+		button.add_theme_stylebox_override("hover",make_panel_style(Color("243445"),Color("8b9dad")))
+		button.add_theme_stylebox_override("pressed",make_panel_style(Color("263b42"),Color("8ddd91")))
+		var content:=HBoxContainer.new()
+		content.add_theme_constant_override("separation",5)
+		button.add_child(content)
+		var portrait:=TextureRect.new()
+		portrait.custom_minimum_size=Vector2(35,35)
+		portrait.texture=make_agent_portrait(spec)
+		portrait.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		portrait.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		content.add_child(portrait)
+		var name_stack:=VBoxContainer.new()
+		name_stack.alignment=BoxContainer.ALIGNMENT_CENTER
+		name_stack.add_theme_constant_override("separation",0)
+		content.add_child(name_stack)
+		var name_label:=Label.new()
+		name_label.text=str(spec.get("name","Agente"))
+		name_label.add_theme_font_size_override("font_size",11)
+		name_stack.add_child(name_label)
+		var role_label:=Label.new()
+		role_label.text=str(spec.get("role","" )).to_upper()
+		role_label.add_theme_font_size_override("font_size",8)
+		role_label.add_theme_color_override("font_color",Color("9fb4c8"))
+		name_stack.add_child(role_label)
+		button.pressed.connect(set_selected_agent.bind(agent_id))
+		agent_selector_row.add_child(button)
+		agent_selector_buttons[agent_id]=button
+	update_agent_selector_selection()
+
+func update_agent_selector_selection() -> void:
+	for agent_id_value in agent_selector_buttons:
+		var agent_id:=str(agent_id_value)
+		var button:=agent_selector_buttons[agent_id] as Button
+		if button==null: continue
+		var selected:=agent_id==selected_agent_id
+		button.add_theme_stylebox_override("normal",make_panel_style(Color("263b42") if selected else Color("17212c"),Color("e3bd63") if selected else Color("35495b")))
+		button.add_theme_color_override("font_color",Color("f3d78d") if selected else Color("d5e5ee"))
+
+func create_welcome_hud() -> void:
+	var hud_root:=get_node_or_null("HUD · API real/Superficie de interfaz") as Control
+	if hud_root==null: return
+	welcome_panel=PanelContainer.new()
+	welcome_panel.name="Bienvenida de la oficina"
+	welcome_panel.anchor_left=0.28
+	welcome_panel.anchor_right=0.72
+	welcome_panel.anchor_top=0.075
+	welcome_panel.anchor_bottom=0.16
+	welcome_panel.custom_minimum_size=Vector2(0,72)
+	welcome_panel.add_theme_stylebox_override("panel",make_panel_style(Color("17212c",0.96),Color("d8b778")))
+	welcome_panel.visible=false
+	hud_root.add_child(welcome_panel)
+	var content:=VBoxContainer.new()
+	content.add_theme_constant_override("separation",3)
+	welcome_panel.add_child(content)
+	var title:=Label.new()
+	title.text="¡Bienvenido a Pixel Agents!"
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size",17)
+	title.add_theme_color_override("font_color",Color("f1d69b"))
+	content.add_child(title)
+	welcome_label=Label.new()
+	welcome_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	welcome_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	welcome_label.add_theme_font_size_override("font_size",12)
+	welcome_label.add_theme_color_override("font_color",Color("d5e5ee"))
+	content.add_child(welcome_label)
+
+func start_welcome_sequence() -> void:
+	var active_agents: Array[Dictionary]=[]
+	for agent in agents:
+		if bool(agent.get("active",false)):
+			active_agents.append(agent)
+	if active_agents.is_empty():
+		welcome_complete=true
+		return
+	active_agents.sort_custom(func(a: Dictionary,b: Dictionary)->bool:
+		var priority: Dictionary={"news":0,"presenter":1,"publisher":2}
+		return int(priority.get(str(a.get("id","")),10))<int(priority.get(str(b.get("id","")),10))
+	)
+	var formation: Array[Vector3]=[
+		Vector3(-2.25,0,-0.20), Vector3(-1.40,0,-0.20), Vector3(-0.55,0,-0.20)
+	]
+	var names: PackedStringArray=[]
+	for index in range(active_agents.size()):
+		var agent:=active_agents[index]
+		cancel_motion(agent)
+		(agent["timer"] as Timer).stop()
+		var position: Vector3=formation[index] if index<formation.size() else Vector3(-1.4,0,-0.2)+Vector3(cos(TAU*float(index)/float(active_agents.size()))*1.3,0,sin(TAU*float(index)/float(active_agents.size()))*1.0)
+		(agent["actor"] as Node3D).global_position=position
+		agent["node"]=nearest_route_node(position)
+		agent["mode"]="greeting"
+		agent["ambient_break"]=false
+		set_agent_pose(agent,false)
+		var toward_visitor:=Vector3(0.7,0,1.0)
+		(agent["actor"] as Node3D).rotation.y=atan2(-toward_visitor.x,-toward_visitor.z)
+		set_activity(agent,"DÁNDOTE LA BIENVENIDA")
+		names.append(str(agent["spec"].get("name","Agente")))
+	if welcome_label!=null:
+		var team_names:=format_agent_names(names)
+		welcome_label.text="%s te da la bienvenida. Estamos listos para ayudarte." % team_names
+		welcome_panel.show()
+	await get_tree().create_timer(3.8).timeout
+	if welcome_panel!=null: welcome_panel.hide()
+	var staged_agents: Array[Dictionary]=[]
+	var staging_order: Array[int]=[]
+	if active_agents.size()>=3:
+		staging_order=[1,2,0]
+		for index in range(3,active_agents.size()): staging_order.append(index)
+	else:
+		for index in range(active_agents.size()): staging_order.append(index)
+	for index in staging_order:
+		var agent:=active_agents[index]
+		if not bool(agent.get("active",false)) or str(agent.get("mode",""))!="greeting":
+			continue
+		agent["mode"]="roaming"
+		set_agent_pose(agent,false)
+		set_activity(agent,"PREPARANDO SU PASEO")
+		var home_node:=str(agent["station"]["standby_node"])
+		var home_point: Vector3=agent["station"]["standby"]
+		var moved: bool=await walk_via_route(agent,home_node,home_point,int(agent["generation"]))
+		if moved and str(agent.get("mode",""))=="roaming":
+			staged_agents.append(agent)
+	for index in range(staged_agents.size()):
+		var agent:=staged_agents[index]
+		if not bool(agent.get("active",false)) or str(agent.get("mode",""))!="roaming":
+			continue
+		agent["mode"]="available"
+		set_activity(agent,"Disponible")
+		schedule_idle(agent,randf_range(3.0,6.0)+float(index)*0.6)
+	welcome_complete=true
+
+func format_agent_names(names: PackedStringArray) -> String:
+	if names.is_empty(): return "Tu equipo"
+	if names.size()==1: return names[0]
+	if names.size()==2: return names[0]+" y "+names[1]
+	var leading: PackedStringArray=[]
+	for index in range(names.size()-1):
+		leading.append(names[index])
+	return ", ".join(leading)+" y "+names[names.size()-1]
 
 func show_agent_notification(agent: Dictionary, message: String, failed: bool=false) -> void:
 	if notification_panel==null: return
@@ -978,6 +1407,7 @@ func build_hud() -> void:
 	add_child(hud)
 	var hud_root:=Control.new()
 	hud_root.name="Superficie de interfaz"
+	hud_root_control=hud_root
 	hud_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	apply_hud_theme(hud_root)
 	hud.add_child(hud_root)
@@ -1038,6 +1468,21 @@ func build_hud() -> void:
 	roster_button.custom_minimum_size=Vector2(150,38)
 	roster_button.pressed.connect(toggle_agent_manager)
 	header_row.add_child(roster_button)
+	workspace_button=MenuButton.new()
+	workspace_button.text="HERRAMIENTAS  ▾"
+	workspace_button.tooltip_text="Abrir la oficina o navegar por los espacios de trabajo"
+	workspace_button.custom_minimum_size=Vector2(148,38)
+	var workspace_popup:=workspace_button.get_popup()
+	workspace_popup.add_item("Oficina 3D",0)
+	workspace_popup.add_separator()
+	workspace_popup.add_item("Centro de agentes",1)
+	workspace_popup.add_item("Centro de operaciones",2)
+	workspace_popup.add_item("Kanban de tareas",3)
+	workspace_popup.add_item("Consola de eventos",4)
+	workspace_popup.add_item("Analítica",5)
+	workspace_popup.add_item("Agentes disponibles",6)
+	workspace_popup.id_pressed.connect(_on_workspace_menu_item)
+	header_row.add_child(workspace_button)
 	var help_button:=Button.new()
 	help_button.text="?"
 	help_button.tooltip_text="Ayuda rápida"
@@ -1145,6 +1590,70 @@ func build_hud() -> void:
 	agent_summary_label.add_theme_font_size_override("font_size",12)
 	agent_summary_label.add_theme_color_override("font_color",Color("c2ccd5"))
 	profile_stack.add_child(agent_summary_label)
+	clipper_personal_card=VBoxContainer.new()
+	clipper_personal_card.name="Ficha personal de Clipper"
+	clipper_personal_card.add_theme_constant_override("separation",5)
+	var clipper_card_title:=Label.new()
+	clipper_card_title.text="FICHA DE CLIPPER"
+	clipper_card_title.add_theme_font_size_override("font_size",11)
+	clipper_card_title.add_theme_color_override("font_color",Color("e7c879"))
+	clipper_personal_card.add_child(clipper_card_title)
+	clipper_personality_label=Label.new()
+	clipper_personality_label.text="Editor audiovisual cercano y meticuloso."
+	clipper_personality_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	clipper_personality_label.add_theme_font_size_override("font_size",10)
+	clipper_personality_label.add_theme_color_override("font_color",Color("c2ccd5"))
+	clipper_personal_card.add_child(clipper_personality_label)
+	clipper_experience_label=Label.new()
+	clipper_experience_label.text="Nivel 1 · 0 XP"
+	clipper_experience_label.add_theme_font_size_override("font_size",10)
+	clipper_experience_label.add_theme_color_override("font_color",Color("b5bfc2"))
+	clipper_personal_card.add_child(clipper_experience_label)
+	clipper_experience_bar=ProgressBar.new()
+	clipper_experience_bar.min_value=0
+	clipper_experience_bar.max_value=100
+	clipper_experience_bar.value=0
+	clipper_experience_bar.show_percentage=true
+	clipper_experience_bar.custom_minimum_size=Vector2(0,15)
+	clipper_personal_card.add_child(clipper_experience_bar)
+	clipper_task_stats_label=Label.new()
+	clipper_task_stats_label.text="Ediciones: 0 completadas · 0 con error"
+	clipper_task_stats_label.add_theme_font_size_override("font_size",9)
+	clipper_task_stats_label.add_theme_color_override("font_color",Color("9db2c5"))
+	clipper_personal_card.add_child(clipper_task_stats_label)
+	var experience_hint:=Label.new()
+	experience_hint.text="Cada trabajo de edición completado suma 20 XP. Las herramientas básicas nunca se bloquean."
+	experience_hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	experience_hint.add_theme_font_size_override("font_size",9)
+	experience_hint.add_theme_color_override("font_color",Color("9db2c5"))
+	clipper_personal_card.add_child(experience_hint)
+	clipper_skills_label=Label.new()
+	clipper_skills_label.text="Habilidades activas: importar · transcribir · seleccionar · subtitular · previsualizar"
+	clipper_skills_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	clipper_skills_label.add_theme_font_size_override("font_size",10)
+	clipper_skills_label.add_theme_color_override("font_color",Color("b5bfc2"))
+	clipper_personal_card.add_child(clipper_skills_label)
+	var clipper_talent_button:=Button.new()
+	clipper_talent_button.text="Ver evolución y habilidades"
+	clipper_talent_button.pressed.connect(open_clipper_talent_tree)
+	clipper_personal_card.add_child(clipper_talent_button)
+	var clipper_profile_button:=Button.new()
+	clipper_profile_button.text="Configurar como editor"
+	clipper_profile_button.pressed.connect(open_clipper_settings)
+	clipper_personal_card.add_child(clipper_profile_button)
+	var clipper_automations_button:=Button.new()
+	clipper_automations_button.text="Automatizaciones locales"
+	clipper_automations_button.pressed.connect(open_clipper_automations)
+	clipper_personal_card.add_child(clipper_automations_button)
+	var clipper_history_button:=Button.new()
+	clipper_history_button.text="Ver historial de trabajos"
+	clipper_history_button.pressed.connect(open_clipper_history)
+	clipper_personal_card.add_child(clipper_history_button)
+	var clipper_chat_button:=Button.new()
+	clipper_chat_button.text="Hablar con Clipper"
+	clipper_chat_button.pressed.connect(focus_chat_input)
+	clipper_personal_card.add_child(clipper_chat_button)
+	profile_stack.add_child(clipper_personal_card)
 	current_task_label=Label.new()
 	current_task_label.text="Elige una acción o habla con tu agente desde el chat."
 	current_task_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -1185,9 +1694,10 @@ func build_hud() -> void:
 	profile_stack.move_child(selection_label,2)
 	profile_stack.move_child(status_label,3)
 	profile_stack.move_child(agent_summary_label,4)
-	profile_stack.move_child(current_task_label,5)
-	profile_stack.move_child(clipper_progress_section,6)
-	profile_stack.move_child(clip_preview_section,7)
+	profile_stack.move_child(clipper_personal_card,5)
+	profile_stack.move_child(current_task_label,6)
+	profile_stack.move_child(clipper_progress_section,7)
+	profile_stack.move_child(clip_preview_section,8)
 	task_heading_label = Label.new()
 	task_heading_label.text="NUEVA TAREA"
 	task_heading_label.add_theme_font_size_override("font_size",11)
@@ -1282,7 +1792,7 @@ func build_hud() -> void:
 	clipper_title.add_theme_color_override("font_color",Color("e7c879"))
 	work_stack.add_child(clipper_title)
 	var clipper_info:=Label.new()
-	clipper_info.text="Procesa vídeos que tú hayas autorizado. Genera MP4 vertical 1080×1920, transcripción y subtítulos quemados."
+	clipper_info.text="Procesa vídeos locales autorizados y genera MP4 en 9:16, 16:9 o 1:1, con subtítulos opcionales y previsualizaciones."
 	clipper_info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	clipper_info.add_theme_font_size_override("font_size",10)
 	clipper_info.add_theme_color_override("font_color",Color("b5bfc2"))
@@ -1384,10 +1894,12 @@ func build_hud() -> void:
 	work_stack.add_child(hint)
 
 	build_chat_hud(hud_root)
+	build_agent_workspace(hud_root)
 	build_agent_manager(hud_root)
 	context_panel=PanelContainer.new()
 	context_panel.name="Menú del agente"
-	context_panel.custom_minimum_size=Vector2(245,148)
+	context_panel.z_index=60
+	context_panel.custom_minimum_size=Vector2(245,205)
 	context_panel.visible=false
 	var context_style:=StyleBoxFlat.new()
 	context_style.bg_color=Color(0.07,0.08,0.11,0.98)
@@ -1421,6 +1933,16 @@ func build_hud() -> void:
 	rest_button.text="Mandar a descansar"
 	rest_button.pressed.connect(_on_context_lounge)
 	context_stack.add_child(rest_button)
+	var conversation_button:=Button.new()
+	conversation_button.text="Abrir ficha y conversación"
+	conversation_button.pressed.connect(func()->void:
+		var selected:=context_agent_id
+		context_panel.hide()
+		set_selected_agent(selected)
+		if not workspace_panel.visible: toggle_agent_workspace()
+		else: render_agent_workspace()
+	)
+	context_stack.add_child(conversation_button)
 	build_settings_overlay(hud_root)
 	build_welcome_overlay(hud_root)
 	get_viewport().size_changed.connect(update_hud_layout)
@@ -1558,6 +2080,12 @@ func load_ui_preferences() -> void:
 		return
 	ui_scale_factor=clampf(float(parsed.get("ui_scale",1.0)),0.85,1.25)
 	welcome_seen=bool(parsed.get("welcome_seen",false))
+	var saved_rect: Variant=parsed.get("workspace_rect",[])
+	if typeof(saved_rect)==TYPE_ARRAY and saved_rect.size()==4:
+		workspace_saved_rect=Rect2(Vector2(float(saved_rect[0]),float(saved_rect[1])),Vector2(float(saved_rect[2]),float(saved_rect[3])))
+	var saved_windows: Variant=parsed.get("floating_window_rects",{})
+	if typeof(saved_windows)==TYPE_DICTIONARY:
+		floating_window_rects=saved_windows
 	var size_value: Variant=parsed.get("window_size",[])
 	if typeof(size_value)==TYPE_ARRAY and size_value.size()==2:
 		var saved_size:=Vector2i(int(size_value[0]),int(size_value[1]))
@@ -1567,6 +2095,9 @@ func load_ui_preferences() -> void:
 func save_ui_preferences() -> void:
 	var window_size:=get_window().size
 	var data={"ui_scale":ui_scale_factor,"welcome_seen":welcome_seen,"window_size":[window_size.x,window_size.y]}
+	data["floating_window_rects"]=floating_window_rects.duplicate(true)
+	if workspace_panel!=null:
+		data["workspace_rect"]=[workspace_panel.position.x,workspace_panel.position.y,workspace_panel.size.x,workspace_panel.size.y]
 	var file:=FileAccess.open("user://ui_preferences.json",FileAccess.WRITE)
 	if file==null:
 		return
@@ -1582,7 +2113,7 @@ func _on_ui_scale_changed(value: float) -> void:
 func resize_modal_panels() -> void:
 	if settings_overlay!=null:
 		var settings_panel:=settings_overlay.get_node_or_null("Ventana de ajustes") as Control
-		if settings_panel!=null:
+		if settings_panel!=null and not floating_window_rects.has("settings"):
 			var settings_size:=Vector2(860,580)/ui_scale_factor
 			settings_panel.offset_left=-settings_size.x*0.5
 			settings_panel.offset_top=-settings_size.y*0.5
@@ -1633,9 +2164,11 @@ func build_settings_overlay(hud: Control) -> void:
 	main_stack.add_theme_constant_override("separation",10)
 	panel.add_child(main_stack)
 	var header:=HBoxContainer.new()
+	header.mouse_filter=Control.MOUSE_FILTER_STOP
 	main_stack.add_child(header)
 	var heading_stack:=VBoxContainer.new()
 	heading_stack.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	heading_stack.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	header.add_child(heading_stack)
 	var title:=Label.new()
 	title.text="Ajustes"
@@ -1685,6 +2218,16 @@ func build_settings_overlay(hud: Control) -> void:
 	settings_content.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	settings_content.add_theme_constant_override("separation",10)
 	content_scroll.add_child(settings_content)
+	var footer:=HBoxContainer.new()
+	var footer_spacer:=Control.new()
+	footer_spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	footer.add_child(footer_spacer)
+	var resize_grip:=Button.new()
+	resize_grip.text="↘"
+	resize_grip.custom_minimum_size=Vector2(28,20)
+	footer.add_child(resize_grip)
+	main_stack.add_child(footer)
+	register_floating_window(panel,header,resize_grip,"settings")
 	show_settings_category("General")
 
 func make_panel_style(background: Color,border: Color) -> StyleBoxFlat:
@@ -1990,6 +2533,673 @@ func build_chat_hud(hud: Control) -> void:
 	build_clipper_dialog()
 	update_contextual_actions()
 
+func build_agent_workspace(hud: Control) -> void:
+	workspace_panel=PanelContainer.new()
+	workspace_panel.name="Centro de agentes y operaciones"
+	workspace_panel.anchor_left=0.055
+	workspace_panel.anchor_top=0.115
+	workspace_panel.anchor_right=0.945
+	workspace_panel.anchor_bottom=0.91
+	workspace_panel.add_theme_stylebox_override("panel",make_panel_style(Color("0b111b",0.985),Color("b9824b")))
+	workspace_panel.visible=false
+	workspace_panel.z_index=40
+	hud.add_child(workspace_panel)
+	var shell:=VBoxContainer.new()
+	shell.add_theme_constant_override("separation",8)
+	workspace_panel.add_child(shell)
+	var heading:=HBoxContainer.new()
+	heading.mouse_filter=Control.MOUSE_FILTER_STOP
+	heading.gui_input.connect(_on_workspace_header_gui_input)
+	shell.add_child(heading)
+	var title_stack:=VBoxContainer.new()
+	title_stack.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	title_stack.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	title_stack.add_theme_constant_override("separation",1)
+	heading.add_child(title_stack)
+	var title:=Label.new()
+	title.text="PIXEL AGENTS  /  CENTRO DE EQUIPO"
+	title.add_theme_font_size_override("font_size",16)
+	title.add_theme_color_override("font_color",Color("f0d4aa"))
+	title.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	title_stack.add_child(title)
+	workspace_status_label=Label.new()
+	workspace_status_label.text="Chat persistente · roster y actividad conectados a la oficina"
+	workspace_status_label.add_theme_font_size_override("font_size",10)
+	workspace_status_label.add_theme_color_override("font_color",Color("9fb4c8"))
+	workspace_status_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	title_stack.add_child(workspace_status_label)
+	var close_button:=Button.new()
+	close_button.text="Cerrar  ×"
+	close_button.pressed.connect(toggle_agent_workspace)
+	heading.add_child(close_button)
+	workspace_tabs=TabContainer.new()
+	workspace_tabs.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	shell.add_child(workspace_tabs)
+	var footer:=HBoxContainer.new()
+	var spacer:=Control.new()
+	spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	footer.add_child(spacer)
+	var resize_grip:=Button.new()
+	resize_grip.text="↘"
+	resize_grip.tooltip_text="Arrastra para cambiar el tamaño"
+	resize_grip.custom_minimum_size=Vector2(28,20)
+	resize_grip.gui_input.connect(_on_workspace_resize_gui_input)
+	footer.add_child(resize_grip)
+	shell.add_child(footer)
+	_build_workspace_agent_tab()
+	_build_workspace_operations_tab()
+	_build_workspace_tasks_tab()
+	_build_workspace_events_tab()
+	_build_workspace_analytics_tab()
+	_build_workspace_marketplace_tab()
+	if workspace_saved_rect.size.x>=700.0 and workspace_saved_rect.size.y>=500.0:
+		workspace_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		workspace_panel.position=workspace_saved_rect.position
+		workspace_panel.size=workspace_saved_rect.size
+		call_deferred("_clamp_workspace_rect")
+
+func _clamp_workspace_rect() -> void:
+	if workspace_panel==null or hud_root_control==null: return
+	var bounds:=hud_root_control.size
+	workspace_panel.size.x=clampf(workspace_panel.size.x,700.0,minf(1500.0,bounds.x-24.0))
+	workspace_panel.size.y=clampf(workspace_panel.size.y,500.0,minf(1050.0,bounds.y-24.0))
+	workspace_panel.position.x=clampf(workspace_panel.position.x,8.0,maxf(8.0,bounds.x-workspace_panel.size.x-8.0))
+	workspace_panel.position.y=clampf(workspace_panel.position.y,8.0,maxf(8.0,bounds.y-workspace_panel.size.y-8.0))
+
+func _on_workspace_header_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		workspace_dragging=event.pressed
+		if event.pressed:
+			workspace_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+			workspace_drag_offset=event.global_position-workspace_panel.global_position
+		else:
+			_clamp_workspace_rect()
+			save_ui_preferences()
+		workspace_panel.accept_event()
+
+func _on_workspace_resize_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		workspace_resizing=event.pressed
+		if event.pressed:
+			workspace_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+			workspace_resize_start_mouse=event.global_position
+			workspace_resize_start_size=workspace_panel.size
+		else:
+			_clamp_workspace_rect()
+			save_ui_preferences()
+		workspace_panel.accept_event()
+	elif event is InputEventMouseMotion and workspace_resizing:
+		workspace_panel.size=workspace_resize_start_size+(event.global_position-workspace_resize_start_mouse)
+		_clamp_workspace_rect()
+		workspace_panel.accept_event()
+
+func register_floating_window(panel: Control,header: Control,resize_grip: Control,window_key: String) -> void:
+	header.mouse_filter=Control.MOUSE_FILTER_STOP
+	header.gui_input.connect(_on_floating_window_header_input.bind(panel,window_key))
+	resize_grip.tooltip_text="Arrastra para cambiar el tamaño"
+	resize_grip.gui_input.connect(_on_floating_window_resize_input.bind(panel,window_key))
+	var saved: Variant=floating_window_rects.get(window_key,[])
+	if typeof(saved)==TYPE_ARRAY and saved.size()==4:
+		panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		panel.position=Vector2(float(saved[0]),float(saved[1]))
+		panel.size=Vector2(float(saved[2]),float(saved[3]))
+		_clamp_floating_window(panel,_floating_window_min_size(window_key))
+
+func _floating_window_min_size(window_key: String) -> Vector2:
+	return Vector2(700,480) if window_key=="settings" else Vector2(280,320)
+
+func _on_floating_window_header_input(event: InputEvent,panel: Control,window_key: String) -> void:
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+		var original_global_position:=panel.global_position
+		panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		panel.global_position=original_global_position
+		floating_drag_panel=panel
+		floating_drag_key=window_key
+		floating_drag_offset=event.global_position-original_global_position
+		panel.z_index=48
+		panel.accept_event()
+
+func _on_floating_window_resize_input(event: InputEvent,panel: Control,window_key: String) -> void:
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+		var original_global_position:=panel.global_position
+		panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		panel.global_position=original_global_position
+		floating_resize_panel=panel
+		floating_resize_key=window_key
+		floating_resize_start_mouse=event.global_position
+		floating_resize_start_size=panel.size
+		panel.z_index=48
+		panel.accept_event()
+
+func _clamp_floating_window(panel: Control,min_size: Vector2) -> void:
+	var bounds:=get_viewport().get_visible_rect().size
+	panel.size.x=clampf(panel.size.x,min_size.x,maxf(min_size.x,bounds.x-16.0))
+	panel.size.y=clampf(panel.size.y,min_size.y,maxf(min_size.y,bounds.y-16.0))
+	panel.position.x=clampf(panel.position.x,8.0,maxf(8.0,bounds.x-panel.size.x-8.0))
+	panel.position.y=clampf(panel.position.y,8.0,maxf(8.0,bounds.y-panel.size.y-8.0))
+
+func _finish_floating_window_interaction() -> void:
+	var panel:=floating_drag_panel if floating_drag_panel!=null else floating_resize_panel
+	var window_key:=floating_drag_key if floating_drag_panel!=null else floating_resize_key
+	if panel!=null and is_instance_valid(panel) and not window_key.is_empty():
+		_clamp_floating_window(panel,_floating_window_min_size(window_key))
+		floating_window_rects[window_key]=[panel.position.x,panel.position.y,panel.size.x,panel.size.y]
+		panel.z_index=45
+		save_ui_preferences()
+	floating_drag_panel=null
+	floating_drag_key=""
+	floating_resize_panel=null
+	floating_resize_key=""
+
+func _build_workspace_agent_tab() -> void:
+	var page:=HBoxContainer.new()
+	page.name="Agentes y conversaciones"
+	page.add_theme_constant_override("separation",12)
+	workspace_tabs.add_child(page)
+	var left:=PanelContainer.new()
+	left.custom_minimum_size=Vector2(250,0)
+	left.add_theme_stylebox_override("panel",make_panel_style(Color("111a25"),Color("28384a")))
+	page.add_child(left)
+	var left_stack:=VBoxContainer.new()
+	left.add_child(left_stack)
+	var agents_title:=Label.new()
+	agents_title.text="TU EQUIPO ACTIVO"
+	agents_title.add_theme_color_override("font_color",Color("e3bd63"))
+	left_stack.add_child(agents_title)
+	var agent_scroll:=ScrollContainer.new()
+	agent_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	agent_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	left_stack.add_child(agent_scroll)
+	workspace_agent_list=VBoxContainer.new()
+	workspace_agent_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	workspace_agent_list.add_theme_constant_override("separation",5)
+	agent_scroll.add_child(workspace_agent_list)
+	var right:=PanelContainer.new()
+	right.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	right.add_theme_stylebox_override("panel",make_panel_style(Color("101720"),Color("28384a")))
+	page.add_child(right)
+	var right_stack:=VBoxContainer.new()
+	right_stack.add_theme_constant_override("separation",7)
+	right.add_child(right_stack)
+	workspace_agent_detail=VBoxContainer.new()
+	workspace_agent_detail.add_theme_constant_override("separation",2)
+	right_stack.add_child(workspace_agent_detail)
+	var session_row:=HBoxContainer.new()
+	var session_label:=Label.new()
+	session_label.text="SESIÓN"
+	session_label.add_theme_color_override("font_color",Color("9fb4c8"))
+	session_row.add_child(session_label)
+	workspace_chat_session_picker=OptionButton.new()
+	workspace_chat_session_picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	workspace_chat_session_picker.item_selected.connect(_on_workspace_session_selected)
+	session_row.add_child(workspace_chat_session_picker)
+	var new_session:=Button.new()
+	new_session.text="＋ Nueva sesión"
+	new_session.pressed.connect(_create_workspace_chat_session)
+	session_row.add_child(new_session)
+	right_stack.add_child(session_row)
+	workspace_chat_transcript=RichTextLabel.new()
+	workspace_chat_transcript.name="Historial persistente del agente"
+	workspace_chat_transcript.bbcode_enabled=false
+	workspace_chat_transcript.scroll_following=true
+	workspace_chat_transcript.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	workspace_chat_transcript.custom_minimum_size=Vector2(0,160)
+	workspace_chat_transcript.add_theme_font_size_override("normal_font_size",12)
+	right_stack.add_child(workspace_chat_transcript)
+	var input_row:=HBoxContainer.new()
+	input_row.add_theme_constant_override("separation",6)
+	workspace_chat_input=LineEdit.new()
+	workspace_chat_input.placeholder_text="Escribe a tu agente…"
+	workspace_chat_input.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	workspace_chat_input.custom_minimum_size=Vector2(0,38)
+	workspace_chat_input.text_submitted.connect(func(_text: String)->void: submit_chat_message(true))
+	input_row.add_child(workspace_chat_input)
+	var send:=Button.new()
+	send.text="Enviar"
+	send.custom_minimum_size=Vector2(90,38)
+	send.pressed.connect(func()->void: submit_chat_message(true))
+	input_row.add_child(send)
+	right_stack.add_child(input_row)
+	workspace_chat_hint=Label.new()
+	workspace_chat_hint.text="Respuesta del agente local · proveedor y modelo según configuración existente"
+	workspace_chat_hint.add_theme_font_size_override("font_size",9)
+	workspace_chat_hint.add_theme_color_override("font_color",Color("9db2c5"))
+	right_stack.add_child(workspace_chat_hint)
+
+func _build_workspace_operations_tab() -> void:
+	var page:=VBoxContainer.new()
+	page.name="Centro de operaciones"
+	page.add_theme_constant_override("separation",8)
+	workspace_tabs.add_child(page)
+	var description:=Label.new()
+	description.text="Supervisión en tiempo real · los indicadores se calculan desde el historial guardado por los agentes."
+	description.add_theme_color_override("font_color",Color("9fb4c8"))
+	page.add_child(description)
+	workspace_ops_summary=Label.new()
+	workspace_ops_summary.add_theme_font_size_override("font_size",15)
+	workspace_ops_summary.add_theme_color_override("font_color",Color("e3bd63"))
+	page.add_child(workspace_ops_summary)
+	var recent_title:=Label.new()
+	recent_title.text="ACTIVIDAD RECIENTE"
+	recent_title.add_theme_color_override("font_color",Color("e7c879"))
+	page.add_child(recent_title)
+	var scroll:=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	page.add_child(scroll)
+	workspace_ops_events_list=VBoxContainer.new()
+	workspace_ops_events_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	workspace_ops_events_list.add_theme_constant_override("separation",5)
+	scroll.add_child(workspace_ops_events_list)
+
+func _build_workspace_tasks_tab() -> void:
+	var page:=VBoxContainer.new()
+	page.name="Kanban de tareas"
+	page.add_theme_constant_override("separation",7)
+	workspace_tabs.add_child(page)
+	var caption:=Label.new()
+	caption.text="Tareas procedentes del mismo historial persistente que usa el flujo de trabajo."
+	caption.add_theme_color_override("font_color",Color("9fb4c8"))
+	page.add_child(caption)
+	workspace_kanban_summary=Label.new()
+	workspace_kanban_summary.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	workspace_kanban_summary.add_theme_font_size_override("font_size",10)
+	workspace_kanban_summary.add_theme_color_override("font_color",Color("d2dbe2"))
+	page.add_child(workspace_kanban_summary)
+	workspace_tasks_panel=HBoxContainer.new()
+	workspace_tasks_panel.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	workspace_tasks_panel.add_theme_constant_override("separation",7)
+	page.add_child(workspace_tasks_panel)
+	workspace_task_columns.clear()
+	for column_name in ["Pendiente","En proceso","En revisión","Completado"]:
+		var column_panel:=PanelContainer.new()
+		column_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		column_panel.add_theme_stylebox_override("panel",make_panel_style(Color("111a25"),Color("28384a")))
+		workspace_tasks_panel.add_child(column_panel)
+		var column_stack:=VBoxContainer.new()
+		column_panel.add_child(column_stack)
+		var column_title:=Label.new()
+		column_title.text=column_name.to_upper()
+		column_title.add_theme_color_override("font_color",Color("e3bd63"))
+		column_stack.add_child(column_title)
+		var scroll:=ScrollContainer.new()
+		scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		column_stack.add_child(scroll)
+		var cards:=VBoxContainer.new()
+		cards.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		cards.add_theme_constant_override("separation",5)
+		scroll.add_child(cards)
+		workspace_task_columns[column_name]=cards
+
+func _build_workspace_events_tab() -> void:
+	var page:=VBoxContainer.new()
+	page.name="Consola de eventos"
+	page.add_theme_constant_override("separation",7)
+	workspace_tabs.add_child(page)
+	var caption:=Label.new()
+	caption.text="Eventos reconstruidos de los mensajes y estados guardados en el historial real de tareas."
+	caption.add_theme_color_override("font_color",Color("9fb4c8"))
+	page.add_child(caption)
+	var scroll:=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	page.add_child(scroll)
+	workspace_events_list=VBoxContainer.new()
+	workspace_events_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	workspace_events_list.add_theme_constant_override("separation",6)
+	scroll.add_child(workspace_events_list)
+
+func _build_workspace_analytics_tab() -> void:
+	var page:=VBoxContainer.new()
+	page.name="Analítica"
+	page.add_theme_constant_override("separation",10)
+	workspace_tabs.add_child(page)
+	var caption:=Label.new()
+	caption.text="Métricas locales verificables · no se estiman costes ni tiempos si el backend no los registra."
+	caption.add_theme_color_override("font_color",Color("9fb4c8"))
+	page.add_child(caption)
+	workspace_analytics_label=Label.new()
+	workspace_analytics_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	workspace_analytics_label.add_theme_font_size_override("font_size",15)
+	workspace_analytics_label.add_theme_color_override("font_color",Color("d6e0e8"))
+	page.add_child(workspace_analytics_label)
+
+func _build_workspace_marketplace_tab() -> void:
+	var page:=VBoxContainer.new()
+	page.name="Agentes disponibles"
+	page.add_theme_constant_override("separation",8)
+	workspace_tabs.add_child(page)
+	var caption:=Label.new()
+	caption.text="Catálogo conectado al roster local. No hay tienda externa integrada; aquí solo aparecen perfiles que el backend conoce."
+	caption.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	caption.add_theme_color_override("font_color",Color("9fb4c8"))
+	page.add_child(caption)
+	var manage:=Button.new()
+	manage.text="Gestionar equipo y perfiles locales"
+	manage.pressed.connect(func()->void: roster_panel.show(); request_agent_roster())
+	page.add_child(manage)
+	var scroll:=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	page.add_child(scroll)
+	workspace_marketplace_list=VBoxContainer.new()
+	workspace_marketplace_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	workspace_marketplace_list.add_theme_constant_override("separation",5)
+	scroll.add_child(workspace_marketplace_list)
+
+func _on_workspace_menu_item(menu_id: int) -> void:
+	if menu_id==0:
+		if workspace_panel!=null and workspace_panel.visible:
+			toggle_agent_workspace()
+		return
+	if workspace_panel==null or workspace_tabs==null:
+		return
+	if not workspace_panel.visible:
+		toggle_agent_workspace()
+	workspace_tabs.current_tab=clampi(menu_id-1,0,workspace_tabs.get_tab_count()-1)
+
+func toggle_agent_workspace() -> void:
+	if workspace_panel==null: return
+	if workspace_transition_tween!=null and workspace_transition_tween.is_running():
+		workspace_transition_tween.kill()
+	var opening:=not workspace_panel.visible
+	if opening:
+		workspace_panel.modulate.a=0.0
+		workspace_panel.show()
+		context_panel.hide()
+		roster_panel.hide()
+		if chat_panel!=null: chat_panel.hide()
+		render_agent_workspace()
+		workspace_transition_tween=create_tween()
+		workspace_transition_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		workspace_transition_tween.tween_property(workspace_panel,"modulate:a",1.0,0.18)
+	else:
+		if chat_panel!=null: chat_panel.show()
+		if not workspace_chat_input.text.is_empty() and chat_input!=null and chat_input.text.is_empty():
+			chat_input.text=workspace_chat_input.text
+		workspace_chat_input.clear()
+		workspace_transition_tween=create_tween()
+		workspace_transition_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+		workspace_transition_tween.tween_property(workspace_panel,"modulate:a",0.0,0.13)
+		workspace_transition_tween.finished.connect(func()->void:
+			if is_instance_valid(workspace_panel):
+				workspace_panel.hide()
+				workspace_panel.modulate.a=1.0
+		)
+		save_ui_preferences()
+
+func _clear_container(container: Node) -> void:
+	if container==null: return
+	for child in container.get_children():
+		container.remove_child(child)
+		child.queue_free()
+
+func _workspace_status_for(agent_id: String) -> String:
+	for agent in agents:
+		if str(agent.get("id",""))==agent_id and bool(agent.get("active",false)):
+			match str(agent.get("mode","available")):
+				"working": return "TRABAJANDO"
+				"to-desk": return "YENDO AL PUESTO"
+				"on-break": return "EN DESCANSO"
+				"break-travel", "returning": return "EN MOVIMIENTO"
+				"error": return "ERROR"
+				_: return "DISPONIBLE"
+	return "INACTIVO"
+
+func render_agent_workspace() -> void:
+	if workspace_panel==null or not workspace_panel.visible: return
+	var active_count:=0
+	var working_count:=0
+	var error_count:=0
+	for agent in agents:
+		if bool(agent.get("active",false)):
+			active_count+=1
+			if agent.get("mode","")=="working": working_count+=1
+			if agent.get("mode","")=="error": error_count+=1
+	var tasks: Array=latest_api_data.get("task_history",[])
+	workspace_status_label.text="%d agentes activos · %d trabajando · %d tareas en historial" % [active_count,working_count,tasks.size()]
+	_render_workspace_agents()
+	_render_workspace_chat()
+	_render_workspace_operations(tasks,working_count,error_count)
+	_render_workspace_tasks(tasks)
+	_render_workspace_events(tasks)
+	_render_workspace_analytics(tasks,working_count,error_count)
+	_render_workspace_marketplace()
+
+func _render_workspace_agents() -> void:
+	_clear_container(workspace_agent_list)
+	for agent in agents:
+		if not bool(agent.get("active",false)): continue
+		var agent_id:=str(agent.get("id",""))
+		var spec: Dictionary=agent.get("spec",{})
+		var button:=Button.new()
+		button.custom_minimum_size=Vector2(0,62)
+		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		button.add_theme_stylebox_override("normal",make_panel_style(Color("263b42") if agent_id==selected_agent_id else Color("17212c"),Color("e3bd63") if agent_id==selected_agent_id else Color("35495b")))
+		var row:=HBoxContainer.new()
+		row.add_theme_constant_override("separation",8)
+		button.add_child(row)
+		var portrait:=TextureRect.new()
+		portrait.custom_minimum_size=Vector2(42,42)
+		portrait.texture=make_agent_portrait(spec)
+		portrait.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		portrait.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(portrait)
+		var labels:=VBoxContainer.new()
+		labels.alignment=BoxContainer.ALIGNMENT_CENTER
+		labels.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		row.add_child(labels)
+		var name:=Label.new()
+		name.text=str(spec.get("name","Agente"))+" · "+str(spec.get("role",""))
+		name.add_theme_font_size_override("font_size",12)
+		labels.add_child(name)
+		var status:=Label.new()
+		status.text="●  "+_workspace_status_for(agent_id)
+		status.add_theme_font_size_override("font_size",9)
+		status.add_theme_color_override("font_color",Color("8ddd91") if _workspace_status_for(agent_id)!="ERROR" else Color("ff8171"))
+		labels.add_child(status)
+		button.pressed.connect(func()->void: set_selected_agent(agent_id); render_agent_workspace())
+		workspace_agent_list.add_child(button)
+	_clear_container(workspace_agent_detail)
+	var selected_spec:=get_agent_spec(selected_agent_id)
+	var selected_status:=_workspace_status_for(selected_agent_id)
+	var title:=Label.new()
+	title.text=str(selected_spec.get("name",selected_agent_id))+"  ·  "+str(selected_spec.get("role","AGENTE"))
+	title.add_theme_font_size_override("font_size",17)
+	title.add_theme_color_override("font_color",Color("f0d4aa"))
+	workspace_agent_detail.add_child(title)
+	var status_label:=Label.new()
+	status_label.text="●  "+selected_status+"     ·     Selección sincronizada con el personaje de la oficina"
+	status_label.add_theme_color_override("font_color",Color("8ddd91") if selected_status!="ERROR" else Color("ff8171"))
+	workspace_agent_detail.add_child(status_label)
+
+func _render_workspace_chat() -> void:
+	if workspace_chat_transcript==null: return
+	var conversations: Dictionary=latest_api_data.get("chat_history",{})
+	var messages: Array=conversations.get(selected_agent_id,[])
+	var signature:=selected_agent_id+":"+JSON.stringify(messages)
+	var sessions: Dictionary=latest_api_data.get("chat_sessions",{})
+	var agent_sessions: Array=sessions.get(selected_agent_id,[])
+	var active_sessions: Dictionary=latest_api_data.get("active_chat_sessions",{})
+	var active_id:=str(active_sessions.get(selected_agent_id,""))
+	if signature!=workspace_chat_signature:
+		workspace_chat_signature=signature
+		workspace_chat_transcript.clear()
+		if messages.is_empty():
+			workspace_chat_transcript.append_text("Conversación nueva con "+str(get_agent_spec(selected_agent_id).get("name","el agente"))+".")
+		else:
+			for item in messages:
+				var role:=str(item.get("role","assistant"))
+				var speaker: String="TÚ" if role=="user" else str(get_agent_spec(selected_agent_id).get("name","AGENTE")).to_upper()
+				workspace_chat_transcript.append_text(speaker+"\n"+str(item.get("content",""))+"\n\n")
+		if chat_transcript!=null:
+			chat_transcript.clear()
+			for item in messages:
+				var role:=str(item.get("role","assistant"))
+				var speaker: String="TÚ" if role=="user" else str(get_agent_spec(selected_agent_id).get("name","AGENTE")).to_upper()
+				chat_transcript.append_text(speaker+"\n"+str(item.get("content",""))+"\n\n")
+	workspace_chat_session_picker.clear()
+	for index in range(agent_sessions.size()):
+		var item: Dictionary=agent_sessions[index]
+		workspace_chat_session_picker.add_item(str(item.get("title","Sesión "+str(index+1))))
+		workspace_chat_session_picker.set_item_metadata(index,str(item.get("id","")))
+		if str(item.get("id",""))==active_id:
+			workspace_chat_session_picker.select(index)
+	if workspace_chat_session_picker.item_count==0:
+		workspace_chat_session_picker.add_item("Conversación principal")
+	workspace_chat_input.placeholder_text="Escribe a "+str(get_agent_spec(selected_agent_id).get("name","tu agente"))+"…"
+
+func _render_workspace_operations(tasks: Array,working_count: int,error_count: int) -> void:
+	if workspace_ops_summary!=null:
+		var completed:=0
+		var pending:=0
+		for task in tasks:
+			var state_text:=str(task.get("state","" )).to_lower()
+			if state_text in ["completado","completed","done"]: completed+=1
+			if state_text in ["pendiente","pending","programada","scheduled"]: pending+=1
+		workspace_ops_summary.text="%d trabajando    ·    %d pendientes    ·    %d completadas    ·    %d con error    ·    %d registradas" % [working_count,pending,completed,error_count,tasks.size()]
+	if workspace_ops_events_list!=null:
+		_clear_container(workspace_ops_events_list)
+		_append_workspace_events(workspace_ops_events_list,tasks,8)
+
+func _render_workspace_tasks(tasks: Array) -> void:
+	if workspace_tasks_panel==null: return
+	for column in workspace_task_columns.values(): _clear_container(column)
+	var grouped: Dictionary={"Pendiente":[],"En proceso":[],"En revisión":[],"Completado":[]}
+	var errors:=0
+	for task in tasks:
+		var state_text:=str(task.get("state","" )).to_lower()
+		var column_name: String="En proceso"
+		if state_text in ["completado","completed","done"]: column_name="Completado"
+		elif state_text in ["pendiente","pending","programada","scheduled"]: column_name="Pendiente"
+		elif state_text.contains("aprobación") or state_text.contains("revision") or state_text.contains("revisión"): column_name="En revisión"
+		elif state_text in ["error","failed"]: errors+=1; column_name="En revisión"
+		elif state_text in ["omitida","cancelada","cancelled","rejected"]: column_name="Completado"
+		(grouped[column_name] as Array).append(task)
+	for column_name in grouped.keys():
+		var cards: VBoxContainer=workspace_task_columns[column_name]
+		for task in grouped[column_name]:
+			var card:=PanelContainer.new()
+			card.add_theme_stylebox_override("panel",make_panel_style(Color("1a2734"),Color("35495b")))
+			var body:=VBoxContainer.new()
+			body.add_theme_constant_override("separation",3)
+			card.add_child(body)
+			var task_title:=Label.new()
+			task_title.text=str(task.get("task","Tarea"))
+			task_title.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+			task_title.add_theme_font_size_override("font_size",10)
+			body.add_child(task_title)
+			var owner:=Label.new()
+			owner.text=str(task.get("responsible_agent",get_agent_spec(str(task.get("agent_id",""))).get("name","Agente")))+" · "+str(task.get("state",""))
+			owner.add_theme_font_size_override("font_size",9)
+			owner.add_theme_color_override("font_color",Color("9fb4c8"))
+			body.add_child(owner)
+			cards.add_child(card)
+	if workspace_kanban_summary!=null:
+		workspace_kanban_summary.text="%d tareas · %d errores (marcados como ERROR dentro de revisión; los cierres omitidos aparecen en completado)." % [tasks.size(),errors]
+
+func _render_workspace_events(tasks: Array) -> void:
+	if workspace_events_list==null: return
+	_clear_container(workspace_events_list)
+	_append_workspace_events(workspace_events_list,tasks,100)
+
+func _append_workspace_events(container: VBoxContainer,tasks: Array,limit: int) -> void:
+	var count:=0
+	for task in tasks:
+		var task_name:=str(task.get("task","Tarea"))
+		var owner:=str(task.get("responsible_agent",get_agent_spec(str(task.get("agent_id",""))).get("name","Agente")))
+		var messages: Array=task.get("messages",[])
+		if messages.is_empty():
+			_add_workspace_event(container,owner,"Tarea · "+str(task.get("state","estado desconocido")),task_name)
+			count+=1
+		else:
+			for index in range(messages.size()-1,-1,-1):
+				var event: Dictionary=messages[index]
+				var event_agent:=str(event.get("agent_id",task.get("agent_id","")))
+				var event_name:=str(get_agent_spec(event_agent).get("name",owner))
+				_add_workspace_event(container,event_name,str(event.get("type","Actividad")),task_name+"  ·  "+str(event.get("at","")))
+				count+=1
+				if count>=limit: return
+		if count>=limit: return
+	if count==0:
+		_add_workspace_event(container,"Sistema","Sin eventos registrados","El historial todavía no contiene actividades.")
+
+func _add_workspace_event(container: VBoxContainer,agent_name: String,event_name: String,detail: String) -> void:
+	var label:=Label.new()
+	label.text="●  %s  ·  %s\n%s" % [agent_name,event_name.replace("task.","tarea · ").replace("agent.","agente · ").replace("_"," "),detail]
+	label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size",10)
+	label.add_theme_color_override("font_color",Color("d6e0e8"))
+	container.add_child(label)
+
+func _render_workspace_analytics(tasks: Array,working_count: int,error_count: int) -> void:
+	if workspace_analytics_label==null: return
+	var completed:=0
+	var pending:=0
+	for task in tasks:
+		var state_text:=str(task.get("state","" )).to_lower()
+		if state_text in ["completado","completed","done"]: completed+=1
+		if state_text in ["pendiente","pending","programada","scheduled"]: pending+=1
+	var progression: Dictionary=latest_api_data.get("agent_progression",{})
+	var xp_lines: Array[String]=[]
+	for agent in agents:
+		if not bool(agent.get("active",false)): continue
+		var agent_id:=str(agent.get("id",""))
+		var points: Variant=progression.get(agent_id,{})
+		var xp:=int(points.get("experience_points",0)) if typeof(points)==TYPE_DICTIONARY else 0
+		xp_lines.append("• %s: %d XP" % [str(agent["spec"].get("name","Agente")),xp])
+	workspace_analytics_label.text="TAREAS OBSERVADAS\n%d registradas · %d completadas · %d pendientes · %d con error · %d trabajando\n\nPROGRESO DISPONIBLE\n%s\n\nEl backend todavía no registra coste, latencia ni rendimiento comparativo; esos gráficos aparecerán cuando exista telemetría real." % [tasks.size(),completed,pending,error_count,working_count,"\n".join(xp_lines) if not xp_lines.is_empty() else "Sin agentes activos."]
+
+func _render_workspace_marketplace() -> void:
+	if workspace_marketplace_list==null: return
+	_clear_container(workspace_marketplace_list)
+	for entry in roster_entries:
+		if typeof(entry)!=TYPE_DICTIONARY: continue
+		var row:=HBoxContainer.new()
+		var active:=bool(entry.get("active",false))
+		var label:=Label.new()
+		label.text=("●  " if active else "○  ")+str(entry.get("name","Agente"))+" · "+str(entry.get("role",""))+("  ·  En oficina" if active else "  ·  Perfil local inactivo")
+		label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		label.add_theme_color_override("font_color",Color("d6e0e8") if active else Color("9fb4c8"))
+		row.add_child(label)
+		var manage:=Button.new()
+		manage.text="Gestionar perfil"
+		manage.pressed.connect(func()->void: roster_panel.show(); request_agent_roster())
+		row.add_child(manage)
+		workspace_marketplace_list.add_child(row)
+	if roster_entries.is_empty():
+		var empty:=Label.new()
+		empty.text="El roster local aún no está cargado."
+		workspace_marketplace_list.add_child(empty)
+
+func submit_workspace_chat_message() -> void:
+	submit_chat_message(true)
+
+func _create_workspace_chat_session() -> void:
+	_send_workspace_session_request({"action":"create","agent":selected_agent_id})
+
+func _on_workspace_session_selected(index: int) -> void:
+	if index<0 or workspace_chat_session_picker==null: return
+	var session_id:=str(workspace_chat_session_picker.get_item_metadata(index))
+	if session_id.is_empty(): return
+	_send_workspace_session_request({"action":"activate","agent":selected_agent_id,"session_id":session_id})
+
+func _send_workspace_session_request(payload: Dictionary) -> void:
+	if workspace_chat_sessions_request!=null: return
+	workspace_chat_sessions_request=HTTPRequest.new()
+	workspace_chat_sessions_request.timeout=8.0
+	add_child(workspace_chat_sessions_request)
+	workspace_chat_sessions_request.request_completed.connect(func(result:int,response_code:int,_headers:PackedStringArray,body:PackedByteArray)->void:
+		var parsed: Variant=JSON.parse_string(body.get_string_from_utf8())
+		if result!=HTTPRequest.RESULT_SUCCESS or response_code<200 or response_code>=300:
+			workspace_chat_hint.text=str(parsed.get("error","No se pudo actualizar la sesión.")) if typeof(parsed)==TYPE_DICTIONARY else "No se pudo actualizar la sesión."
+		if is_instance_valid(workspace_chat_sessions_request): workspace_chat_sessions_request.queue_free()
+		workspace_chat_sessions_request=null
+		request_status()
+	)
+	var error_code:=workspace_chat_sessions_request.request(API_URL.replace("/api/status","/api/chat/sessions"),PackedStringArray(["Content-Type: application/json"]),HTTPClient.METHOD_POST,JSON.stringify(payload))
+	if error_code!=OK:
+		workspace_chat_sessions_request.queue_free()
+		workspace_chat_sessions_request=null
+		workspace_chat_hint.text="No se pudo actualizar la sesión del chat."
+
 func build_clipper_dialog() -> void:
 	clipper_dialog=ConfirmationDialog.new()
 	clipper_dialog.title="Clipper · crear clips"
@@ -2001,6 +3211,76 @@ func build_clipper_dialog() -> void:
 	form.custom_minimum_size=Vector2(630,0)
 	form.add_theme_constant_override("separation",10)
 	var source_heading:=Label.new()
+	var profiles_heading:=Label.new()
+	profiles_heading.text="PERFILES DE TRABAJO"
+	profiles_heading.add_theme_color_override("font_color",Color("e7c879"))
+	profiles_heading.add_theme_font_size_override("font_size",13)
+	form.add_child(profiles_heading)
+	var profile_picker_row:=HBoxContainer.new()
+	profile_picker_row.add_theme_constant_override("separation",8)
+	clipper_profile_picker=OptionButton.new()
+	clipper_profile_picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	clipper_profile_picker.item_selected.connect(_on_clipper_profile_selected)
+	profile_picker_row.add_child(clipper_profile_picker)
+	var set_default_profile:=Button.new()
+	set_default_profile.text="Predeterminado"
+	set_default_profile.tooltip_text="Usar este perfil como predeterminado"
+	set_default_profile.pressed.connect(func()->void: _request_clipper_profile_action("set_default",clipper_selected_profile_id,{}))
+	profile_picker_row.add_child(set_default_profile)
+	form.add_child(profile_picker_row)
+	var profile_reference_row:=HBoxContainer.new()
+	var profile_reference_label:=Label.new()
+	profile_reference_label.text="Estilo de referencia"
+	profile_reference_row.add_child(profile_reference_label)
+	clipper_reference_style_picker=OptionButton.new()
+	clipper_reference_style_picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	clipper_reference_style_picker.add_item("Sin referencia")
+	clipper_reference_style_picker.set_item_metadata(0,"")
+	clipper_reference_style_picker.item_selected.connect(_on_clipper_reference_style_profile_selected)
+	profile_reference_row.add_child(clipper_reference_style_picker)
+	form.add_child(profile_reference_row)
+	var profile_actions_row:=HBoxContainer.new()
+	profile_actions_row.add_theme_constant_override("separation",6)
+	var save_profile_button:=Button.new()
+	save_profile_button.text="Guardar perfil actual"
+	save_profile_button.pressed.connect(save_current_clipper_profile)
+	profile_actions_row.add_child(save_profile_button)
+	var duplicate_profile_button:=Button.new()
+	duplicate_profile_button.text="Duplicar"
+	duplicate_profile_button.pressed.connect(func()->void: _open_clipper_profile_name_dialog("duplicate"))
+	profile_actions_row.add_child(duplicate_profile_button)
+	var create_profile_button:=Button.new()
+	create_profile_button.text="Nuevo perfil"
+	create_profile_button.pressed.connect(func()->void: _open_clipper_profile_name_dialog("create"))
+	profile_actions_row.add_child(create_profile_button)
+	var delete_profile_button:=Button.new()
+	delete_profile_button.text="Eliminar"
+	delete_profile_button.pressed.connect(_confirm_delete_clipper_profile)
+	profile_actions_row.add_child(delete_profile_button)
+	form.add_child(profile_actions_row)
+	clipper_profiles_status=Label.new()
+	clipper_profiles_status.text="TikTok, YouTube Shorts e Instagram Reels"
+	clipper_profiles_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	clipper_profiles_status.add_theme_font_size_override("font_size",10)
+	clipper_profiles_status.add_theme_color_override("font_color",Color("9db2c5"))
+	form.add_child(clipper_profiles_status)
+	clipper_profile_name_dialog=ConfirmationDialog.new()
+	clipper_profile_name_dialog.title="Nombre del perfil"
+	style_clipper_window(clipper_profile_name_dialog)
+	clipper_profile_name_input=LineEdit.new()
+	clipper_profile_name_input.placeholder_text="Ej.: Podcast dinámico"
+	clipper_profile_name_input.max_length=40
+	clipper_profile_name_dialog.add_child(clipper_profile_name_input)
+	clipper_profile_name_dialog.confirmed.connect(_on_clipper_profile_name_confirmed)
+	add_child(clipper_profile_name_dialog)
+	clipper_profile_delete_dialog=ConfirmationDialog.new()
+	clipper_profile_delete_dialog.title="Eliminar perfil personalizado"
+	clipper_profile_delete_dialog.dialog_text="¿Quieres eliminar este perfil? Esta acción no se puede deshacer."
+	style_clipper_window(clipper_profile_delete_dialog)
+	clipper_profile_delete_dialog.confirmed.connect(func()->void: _request_clipper_profile_action("delete",clipper_selected_profile_id,{}))
+	add_child(clipper_profile_delete_dialog)
+	var profile_divider:=HSeparator.new()
+	form.add_child(profile_divider)
 	source_heading.text="1 · VÍDEO DE ENTRADA"
 	source_heading.add_theme_color_override("font_color",Color("e7c879"))
 	source_heading.add_theme_font_size_override("font_size",13)
@@ -2048,7 +3328,7 @@ func build_clipper_dialog() -> void:
 	clip_count_picker=OptionButton.new()
 	for count in range(1,4): clip_count_picker.add_item(str(count),count)
 	clip_count_picker.select(2)
-	clip_count_picker.item_selected.connect(func(_index:int)->void: update_clipper_summary())
+	clip_count_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
 	count_column.add_child(clip_count_picker)
 	settings_row.add_child(count_column)
 	var duration_column:=VBoxContainer.new()
@@ -2058,7 +3338,7 @@ func build_clipper_dialog() -> void:
 	clip_duration_picker=OptionButton.new()
 	for duration in [15,20,30]: clip_duration_picker.add_item("%d segundos" % duration,duration)
 	clip_duration_picker.select(2)
-	clip_duration_picker.item_selected.connect(func(_index:int)->void: update_clipper_summary())
+	clip_duration_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
 	duration_column.add_child(clip_duration_picker)
 	settings_row.add_child(duration_column)
 	form.add_child(settings_row)
@@ -2069,22 +3349,198 @@ func build_clipper_dialog() -> void:
 	settings_hint.add_theme_font_size_override("font_size",11)
 	form.add_child(settings_hint)
 	form.add_child(HSeparator.new())
+	var output_settings_heading:=Label.new()
+	output_settings_heading.text="3 · FORMATO DE VÍDEO"
+	output_settings_heading.add_theme_color_override("font_color",Color("e7c879"))
+	output_settings_heading.add_theme_font_size_override("font_size",13)
+	form.add_child(output_settings_heading)
+	var output_settings_row:=HBoxContainer.new()
+	output_settings_row.add_theme_constant_override("separation",16)
+	var aspect_column:=VBoxContainer.new()
+	var aspect_label:=Label.new()
+	aspect_label.text="Formato"
+	aspect_column.add_child(aspect_label)
+	clipper_aspect_picker=OptionButton.new()
+	for aspect in ["9:16","16:9","1:1"]: clipper_aspect_picker.add_item(str(aspect))
+	clipper_aspect_picker.select(0)
+	clipper_aspect_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
+	aspect_column.add_child(clipper_aspect_picker)
+	output_settings_row.add_child(aspect_column)
+	var resolution_column:=VBoxContainer.new()
+	var resolution_label:=Label.new()
+	resolution_label.text="Resolución"
+	resolution_column.add_child(resolution_label)
+	clipper_resolution_picker=OptionButton.new()
+	for resolution in ["720p","1080p"]: clipper_resolution_picker.add_item(str(resolution))
+	clipper_resolution_picker.select(1)
+	clipper_resolution_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
+	resolution_column.add_child(clipper_resolution_picker)
+	output_settings_row.add_child(resolution_column)
+	form.add_child(output_settings_row)
 	var language_heading:=Label.new()
-	language_heading.text="3 · IDIOMA DE LOS SUBTÍTULOS"
+	language_heading.text="4 · SUBTÍTULOS"
 	language_heading.add_theme_color_override("font_color",Color("e7c879"))
 	language_heading.add_theme_font_size_override("font_size",13)
 	form.add_child(language_heading)
+	clipper_subtitles_enabled=CheckBox.new()
+	clipper_subtitles_enabled.text="Incluir subtítulos quemados en el vídeo"
+	clipper_subtitles_enabled.button_pressed=true
+	clipper_subtitles_enabled.toggled.connect(_on_clipper_subtitles_toggled)
+	form.add_child(clipper_subtitles_enabled)
 	var language_row:=HBoxContainer.new()
 	clip_language_es=CheckBox.new()
 	clip_language_es.text="Español"
 	clip_language_es.button_pressed=true
-	clip_language_es.toggled.connect(func(_pressed:bool)->void: update_clipper_summary())
+	clip_language_es.toggled.connect(func(_pressed:bool)->void: _mark_clipper_settings_changed())
 	language_row.add_child(clip_language_es)
 	clip_language_en=CheckBox.new()
 	clip_language_en.text="Inglés"
-	clip_language_en.toggled.connect(func(_pressed:bool)->void: update_clipper_summary())
+	clip_language_en.toggled.connect(func(_pressed:bool)->void: _mark_clipper_settings_changed())
 	language_row.add_child(clip_language_en)
 	form.add_child(language_row)
+	var subtitle_style_row:=HBoxContainer.new()
+	subtitle_style_row.add_theme_constant_override("separation",10)
+	clipper_subtitle_style_picker=OptionButton.new()
+	for style_name in ["Clásico","Negrita","Recuadro"]: clipper_subtitle_style_picker.add_item(str(style_name))
+	clipper_subtitle_style_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
+	subtitle_style_row.add_child(clipper_subtitle_style_picker)
+	clipper_subtitle_size_picker=OptionButton.new()
+	for size_name in ["Pequeño","Mediano","Grande"]: clipper_subtitle_size_picker.add_item(str(size_name))
+	clipper_subtitle_size_picker.select(1)
+	clipper_subtitle_size_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
+	subtitle_style_row.add_child(clipper_subtitle_size_picker)
+	clipper_subtitle_position_picker=OptionButton.new()
+	for position_name in ["Abajo","Arriba","Centro"]: clipper_subtitle_position_picker.add_item(str(position_name))
+	clipper_subtitle_position_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
+	subtitle_style_row.add_child(clipper_subtitle_position_picker)
+	form.add_child(subtitle_style_row)
+	var edit_heading:=Label.new()
+	edit_heading.text="5 · ESTILO Y AUDIO"
+	edit_heading.add_theme_color_override("font_color",Color("e7c879"))
+	edit_heading.add_theme_font_size_override("font_size",13)
+	form.add_child(edit_heading)
+	var edit_row:=HBoxContainer.new()
+	edit_row.add_theme_constant_override("separation",10)
+	clipper_edit_style_picker=OptionButton.new()
+	for item in ["Equilibrado","Gancho al inicio","Momentos variados"]: clipper_edit_style_picker.add_item(item)
+	clipper_edit_style_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
+	edit_row.add_child(clipper_edit_style_picker)
+	clipper_edit_pace_picker=OptionButton.new()
+	for item in ["Pausado","Natural","Rápido","Según referencia"]: clipper_edit_pace_picker.add_item(item)
+	clipper_edit_pace_picker.select(1)
+	clipper_edit_pace_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
+	edit_row.add_child(clipper_edit_pace_picker)
+	form.add_child(edit_row)
+	var reference_heading:=Label.new()
+	reference_heading.text="6 · REFERENCIAS Y APRENDIZAJE DE ESTILO"
+	reference_heading.add_theme_color_override("font_color",Color("e7c879"))
+	reference_heading.add_theme_font_size_override("font_size",13)
+	form.add_child(reference_heading)
+	clipper_reference_picker=OptionButton.new()
+	clipper_reference_picker.add_item("Selecciona un estilo guardado")
+	clipper_reference_picker.item_selected.connect(_on_clipper_reference_selected)
+	form.add_child(clipper_reference_picker)
+	var reference_name_heading:=Label.new()
+	reference_name_heading.text="Nombre del estilo"
+	form.add_child(reference_name_heading)
+	clipper_reference_name_input=LineEdit.new()
+	clipper_reference_name_input.placeholder_text="Ej.: Podcast con cortes ágiles"
+	clipper_reference_name_input.max_length=60
+	form.add_child(clipper_reference_name_input)
+	var choose_reference:=Button.new()
+	choose_reference.text="Añadir vídeo de referencia…"
+	choose_reference.pressed.connect(func()->void: if clipper_reference_file_dialog!=null: clipper_reference_file_dialog.popup_centered(Vector2i(700,500)))
+	form.add_child(choose_reference)
+	clipper_reference_file_label=Label.new()
+	clipper_reference_file_label.text="No hay vídeo seleccionado."
+	clipper_reference_file_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	form.add_child(clipper_reference_file_label)
+	var instructions_heading:=Label.new()
+	instructions_heading.text="Instrucciones de estilo (también puedes describir lo que el análisis no detecta)"
+	form.add_child(instructions_heading)
+	clipper_reference_instructions_input=TextEdit.new()
+	clipper_reference_instructions_input.placeholder_text="Describe tipografía, transiciones, zoom, efectos, música o estructura que quieres conservar."
+	clipper_reference_instructions_input.custom_minimum_size=Vector2(0,70)
+	clipper_reference_instructions_input.wrap_mode=TextEdit.LINE_WRAPPING_BOUNDARY
+	form.add_child(clipper_reference_instructions_input)
+	var reference_actions:=HBoxContainer.new()
+	var analyze_reference_button:=Button.new()
+	analyze_reference_button.text="Analizar y guardar"
+	analyze_reference_button.pressed.connect(analyze_clipper_reference_from_ui)
+	reference_actions.add_child(analyze_reference_button)
+	var update_reference_button:=Button.new()
+	update_reference_button.text="Guardar instrucciones"
+	update_reference_button.pressed.connect(update_clipper_reference_from_ui)
+	reference_actions.add_child(update_reference_button)
+	var delete_reference_button:=Button.new()
+	delete_reference_button.text="Eliminar estilo"
+	delete_reference_button.pressed.connect(delete_clipper_reference_from_ui)
+	reference_actions.add_child(delete_reference_button)
+	form.add_child(reference_actions)
+	clipper_reference_status=Label.new()
+	clipper_reference_status.text="Se medirán cortes, silencios, resolución y ritmo de voz."
+	clipper_reference_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	clipper_reference_status.add_theme_font_size_override("font_size",10)
+	clipper_reference_status.add_theme_color_override("font_color",Color("9db2c5"))
+	form.add_child(clipper_reference_status)
+	clipper_reference_file_dialog=FileDialog.new()
+	clipper_reference_file_dialog.title="Seleccionar vídeo de referencia local"
+	style_clipper_window(clipper_reference_file_dialog)
+	clipper_reference_file_dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE
+	clipper_reference_file_dialog.access=FileDialog.ACCESS_FILESYSTEM
+	clipper_reference_file_dialog.add_filter("*.mp4, *.mov, *.mkv, *.webm, *.avi, *.m4v ; Vídeos")
+	clipper_reference_file_dialog.file_selected.connect(import_clipper_reference_source)
+	add_child(clipper_reference_file_dialog)
+	var music_row:=HBoxContainer.new()
+	var choose_music:=Button.new()
+	choose_music.text="Elegir música local…"
+	choose_music.pressed.connect(func()->void: if clipper_music_dialog!=null: clipper_music_dialog.popup_centered(Vector2i(700,500)))
+	music_row.add_child(choose_music)
+	var clear_music:=Button.new()
+	clear_music.text="Quitar música"
+	clear_music.pressed.connect(func()->void: clipper_music_file=""; if clipper_music_label!=null: clipper_music_label.text="Sin música"; _mark_clipper_settings_changed())
+	music_row.add_child(clear_music)
+	form.add_child(music_row)
+	clipper_music_label=Label.new()
+	clipper_music_label.text="Sin música"
+	clipper_music_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	form.add_child(clipper_music_label)
+	var volume_row:=HBoxContainer.new()
+	var volume_label:=Label.new()
+	volume_label.text="Volumen de fondo"
+	volume_row.add_child(volume_label)
+	clipper_music_volume_slider=HSlider.new()
+	clipper_music_volume_slider.min_value=0.0
+	clipper_music_volume_slider.max_value=0.5
+	clipper_music_volume_slider.step=0.01
+	clipper_music_volume_slider.value=0.12
+	clipper_music_volume_slider.custom_minimum_size=Vector2(160,24)
+	clipper_music_volume_slider.value_changed.connect(func(_value:float)->void: _mark_clipper_settings_changed())
+	volume_row.add_child(clipper_music_volume_slider)
+	form.add_child(volume_row)
+	clipper_music_dialog=FileDialog.new()
+	clipper_music_dialog.title="Seleccionar pista de música local"
+	style_clipper_window(clipper_music_dialog)
+	clipper_music_dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE
+	clipper_music_dialog.access=FileDialog.ACCESS_FILESYSTEM
+	clipper_music_dialog.add_filter("*.mp3, *.wav, *.m4a, *.aac, *.flac, *.ogg ; Audio")
+	clipper_music_dialog.file_selected.connect(import_clipper_music)
+	add_child(clipper_music_dialog)
+	var export_row:=HBoxContainer.new()
+	var export_label:=Label.new()
+	export_label.text="Exportación"
+	export_row.add_child(export_label)
+	clipper_export_format_picker=OptionButton.new()
+	for item in ["MP4","MOV","MKV"]: clipper_export_format_picker.add_item(item)
+	clipper_export_format_picker.item_selected.connect(func(_index:int)->void: _mark_clipper_settings_changed())
+	export_row.add_child(clipper_export_format_picker)
+	form.add_child(export_row)
+	var subtitle_hint:=Label.new()
+	subtitle_hint.text="El ritmo puede seguir las medidas de una referencia. Tipografía, efectos y zoom quedan como instrucciones; no se simula un entrenamiento."
+	subtitle_hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	subtitle_hint.add_theme_font_size_override("font_size",10)
+	subtitle_hint.add_theme_color_override("font_color",Color("b5bfc2"))
+	form.add_child(subtitle_hint)
 	form.add_child(HSeparator.new())
 	var output_heading:=Label.new()
 	output_heading.text="DESTINO DE LOS RESULTADOS"
@@ -2105,6 +3561,16 @@ func build_clipper_dialog() -> void:
 	clipper_summary_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	clipper_summary_label.add_theme_font_size_override("font_size",11)
 	form.add_child(clipper_summary_label)
+	clipper_preferences_status=Label.new()
+	clipper_preferences_status.text="Las preferencias se guardan en este equipo."
+	clipper_preferences_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	clipper_preferences_status.add_theme_font_size_override("font_size",10)
+	clipper_preferences_status.add_theme_color_override("font_color",Color("9db2c5"))
+	form.add_child(clipper_preferences_status)
+	clipper_preferences_save_button=Button.new()
+	clipper_preferences_save_button.text="Guardar perfil actual"
+	clipper_preferences_save_button.pressed.connect(save_current_clipper_profile)
+	form.add_child(clipper_preferences_save_button)
 	var scroll:=ScrollContainer.new()
 	scroll.custom_minimum_size=Vector2(630,430)
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -2150,6 +3616,8 @@ func build_clipper_dialog() -> void:
 	clipper_output_dialog.cancel_button_text="Cancelar"
 	clipper_output_dialog.dir_selected.connect(set_clipper_output)
 	add_child(clipper_output_dialog)
+	build_clipper_automation_ui()
+	build_clipper_talent_ui()
 	update_clipper_summary()
 
 func style_clipper_window(window: Window) -> void:
@@ -2162,6 +3630,368 @@ func style_clipper_window(window: Window) -> void:
 	window.add_theme_stylebox_override("embedded_focused",window_style)
 	window.add_theme_stylebox_override("embedded_unfocused",window_style)
 
+func build_clipper_automation_ui() -> void:
+	clipper_automation_window=Window.new()
+	clipper_automation_window.title="Clipper · automatizaciones locales"
+	clipper_automation_window.size=Vector2i(760,760)
+	clipper_automation_window.initial_position=Window.WINDOW_INITIAL_POSITION_CENTER_MAIN_WINDOW_SCREEN
+	clipper_automation_window.visible=false
+	style_clipper_window(clipper_automation_window)
+	var root:=VBoxContainer.new()
+	root.add_theme_constant_override("separation",8)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("margin_left",14)
+	root.add_theme_constant_override("margin_right",14)
+	root.add_theme_constant_override("margin_top",12)
+	root.add_theme_constant_override("margin_bottom",12)
+	var intro:=Label.new()
+	intro.text="La aplicación debe estar abierta. El modo supervisado solo prepara tareas para que las apruebes."
+	intro.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(intro)
+	clipper_automation_status=Label.new()
+	clipper_automation_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(clipper_automation_status)
+	var form:=GridContainer.new()
+	form.columns=2
+	form.add_theme_constant_override("h_separation",8)
+	form.add_theme_constant_override("v_separation",6)
+	root.add_child(form)
+	clipper_automation_name=LineEdit.new()
+	clipper_automation_name.placeholder_text="Ej.: TikTok diario"
+	clipper_automation_name.max_length=60
+	_add_automation_field(form,"Nombre",clipper_automation_name)
+	clipper_automation_source=LineEdit.new()
+	clipper_automation_source.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_add_automation_path_field(form,"Carpeta de origen",clipper_automation_source,"source")
+	clipper_automation_destination=LineEdit.new()
+	clipper_automation_destination.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_add_automation_path_field(form,"Carpeta de destino",clipper_automation_destination,"destination")
+	clipper_automation_profile=OptionButton.new()
+	for profile in clipper_profiles_data:
+		clipper_automation_profile.add_item(str(profile.get("name","Perfil")))
+		clipper_automation_profile.set_item_metadata(clipper_automation_profile.item_count-1,str(profile.get("id","")))
+	_add_automation_field(form,"Perfil",clipper_automation_profile)
+	clipper_automation_interval=OptionButton.new()
+	for entry in [[15,"Cada 15 minutos"],[60,"Cada hora"],[360,"Cada 6 horas"],[1440,"Cada 24 horas"]]:
+		clipper_automation_interval.add_item(entry[1])
+		clipper_automation_interval.set_item_id(clipper_automation_interval.item_count-1,entry[0])
+	_add_automation_field(form,"Frecuencia",clipper_automation_interval)
+	clipper_automation_count=OptionButton.new()
+	for amount in [1,2,3]:
+		clipper_automation_count.add_item(str(amount))
+		clipper_automation_count.set_item_id(clipper_automation_count.item_count-1,amount)
+	_add_automation_field(form,"Clips por vídeo",clipper_automation_count)
+	clipper_automation_age=SpinBox.new()
+	clipper_automation_age.min_value=0
+	clipper_automation_age.max_value=120
+	clipper_automation_age.value=2
+	clipper_automation_age.suffix=" min de estabilidad"
+	_add_automation_field(form,"Condición",clipper_automation_age)
+	clipper_automation_mode=OptionButton.new()
+	clipper_automation_mode.add_item("Supervisado · requiere aprobación")
+	clipper_automation_mode.set_item_metadata(0,"supervised")
+	clipper_automation_mode.add_item("Autónomo local · procesa al detectar")
+	clipper_automation_mode.set_item_metadata(1,"autonomous")
+	_add_automation_field(form,"Permiso",clipper_automation_mode)
+	var actions:=HBoxContainer.new()
+	var save:=Button.new()
+	save.text="Guardar automatización"
+	save.pressed.connect(_save_clipper_automation)
+	actions.add_child(save)
+	var clear:=Button.new()
+	clear.text="Nueva / limpiar"
+	clear.pressed.connect(_clear_clipper_automation_form)
+	actions.add_child(clear)
+	var refresh:=Button.new()
+	refresh.text="Actualizar lista"
+	refresh.pressed.connect(_request_clipper_automations)
+	actions.add_child(refresh)
+	root.add_child(actions)
+	var pending_title:=Label.new()
+	pending_title.text="PENDIENTES DE APROBACIÓN"
+	pending_title.add_theme_color_override("font_color",Color("e7c879"))
+	root.add_child(pending_title)
+	clipper_automation_list=VBoxContainer.new()
+	clipper_automation_list.add_theme_constant_override("separation",5)
+	var list_scroll:=ScrollContainer.new()
+	list_scroll.custom_minimum_size=Vector2(0,300)
+	list_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	list_scroll.add_child(clipper_automation_list)
+	root.add_child(list_scroll)
+	clipper_automation_window.add_child(root)
+	add_child(clipper_automation_window)
+	clipper_automation_directory_dialog=FileDialog.new()
+	clipper_automation_directory_dialog.title="Seleccionar carpeta local"
+	clipper_automation_directory_dialog.file_mode=FileDialog.FILE_MODE_OPEN_DIR
+	clipper_automation_directory_dialog.access=FileDialog.ACCESS_FILESYSTEM
+	clipper_automation_directory_dialog.dir_selected.connect(_on_automation_directory_selected)
+	style_clipper_window(clipper_automation_directory_dialog)
+	add_child(clipper_automation_directory_dialog)
+
+func _add_automation_field(grid: GridContainer, title: String, control: Control) -> void:
+	var label:=Label.new()
+	label.text=title
+	label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	grid.add_child(label)
+	grid.add_child(control)
+
+func _add_automation_path_field(grid: GridContainer, title: String, input: LineEdit, target: String) -> void:
+	var label:=Label.new()
+	label.text=title
+	label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	grid.add_child(label)
+	var row:=HBoxContainer.new()
+	row.add_child(input)
+	var choose:=Button.new()
+	choose.text="Elegir…"
+	choose.pressed.connect(func()->void:
+		clipper_automation_directory_target=target
+		clipper_automation_directory_dialog.popup_centered(Vector2i(700,500)))
+	row.add_child(choose)
+	grid.add_child(row)
+
+func open_clipper_automations() -> void:
+	if clipper_profiles_data.is_empty():
+		request_clipper_profiles()
+	clipper_automation_window.popup_centered()
+	_request_clipper_automations()
+
+func _on_automation_directory_selected(path: String) -> void:
+	if clipper_automation_directory_target=="source":
+		clipper_automation_source.text=path
+	else:
+		clipper_automation_destination.text=path
+
+func _clear_clipper_automation_form() -> void:
+	clipper_automation_edit_id=""
+	clipper_automation_name.clear()
+	clipper_automation_source.clear()
+	clipper_automation_destination.clear()
+	clipper_automation_interval.select(3)
+	clipper_automation_count.select(0)
+	clipper_automation_age.value=2
+	clipper_automation_mode.select(0)
+	if clipper_automation_profile.item_count>0:
+		clipper_automation_profile.select(0)
+
+func _save_clipper_automation() -> void:
+	if clipper_automation_profile.selected<0:
+		clipper_automation_status.text="No hay perfiles cargados; espera un momento y vuelve a abrir esta ventana."
+		return
+	var body: Dictionary={
+		"action":"update" if not clipper_automation_edit_id.is_empty() else "create",
+		"id":clipper_automation_edit_id,
+		"name":clipper_automation_name.text.strip_edges(),
+		"source_directory":clipper_automation_source.text.strip_edges(),
+		"destination_directory":clipper_automation_destination.text.strip_edges(),
+		"profile_id":str(clipper_automation_profile.get_item_metadata(clipper_automation_profile.selected)),
+		"interval_minutes":clipper_automation_interval.get_item_id(clipper_automation_interval.selected),
+		"clip_count":clipper_automation_count.get_item_id(clipper_automation_count.selected),
+		"minimum_age_minutes":int(clipper_automation_age.value),
+		"mode":str(clipper_automation_mode.get_item_metadata(clipper_automation_mode.selected)),
+		"enabled":true
+	}
+	_send_clipper_automation_request("/api/clipper/automations",body)
+
+func _send_clipper_automation_request(path: String, body: Dictionary) -> void:
+	if clipper_automation_request!=null:
+		return
+	clipper_automation_request=HTTPRequest.new()
+	clipper_automation_request.timeout=15.0
+	add_child(clipper_automation_request)
+	clipper_automation_request.request_completed.connect(_on_clipper_automation_response.bind(clipper_automation_request))
+	var headers:=PackedStringArray(["Content-Type: application/json"])
+	if clipper_automation_request.request(API_URL.replace("/api/status",path),headers,HTTPClient.METHOD_POST,JSON.stringify(body))!=OK:
+		clipper_automation_request.queue_free()
+		clipper_automation_request=null
+		clipper_automation_status.text="No se pudo conectar con el planificador local."
+
+func _request_clipper_automations() -> void:
+	if clipper_automation_request!=null:
+		return
+	clipper_automation_request=HTTPRequest.new()
+	clipper_automation_request.timeout=10.0
+	add_child(clipper_automation_request)
+	clipper_automation_request.request_completed.connect(_on_clipper_automation_response.bind(clipper_automation_request))
+	if clipper_automation_request.request(API_URL.replace("/api/status","/api/clipper/automations"))!=OK:
+		clipper_automation_request.queue_free()
+		clipper_automation_request=null
+		clipper_automation_status.text="No se pudo consultar el planificador local."
+
+func _on_clipper_automation_response(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray, request_node: HTTPRequest) -> void:
+	if clipper_automation_request==request_node:
+		clipper_automation_request=null
+	if is_instance_valid(request_node):
+		request_node.queue_free()
+	var parsed: Variant=JSON.parse_string(body.get_string_from_utf8())
+	if result!=HTTPRequest.RESULT_SUCCESS or response_code<200 or response_code>=300 or typeof(parsed)!=TYPE_DICTIONARY:
+		clipper_automation_status.text=str(parsed.get("error","Error al consultar/guardar automatizaciones.")) if typeof(parsed)==TYPE_DICTIONARY else "Error al consultar/guardar automatizaciones."
+		return
+	clipper_automation_status.text=str(parsed.get("error",""))
+	if parsed.has("automations"):
+		clipper_automation_data.clear()
+		for item in parsed.get("automations",[]):
+			if typeof(item)==TYPE_DICTIONARY:
+				clipper_automation_data.append(item)
+		clipper_automation_pending.clear()
+		for task in parsed.get("pending_tasks",[]):
+			if typeof(task)==TYPE_DICTIONARY:
+				clipper_automation_pending.append(task)
+	_render_clipper_automations()
+	if parsed.get("saved",false):
+		clipper_automation_status.text="Automatización guardada."
+		_clear_clipper_automation_form()
+		_request_clipper_automations()
+
+func _render_clipper_automations() -> void:
+	for child in clipper_automation_list.get_children():
+		child.queue_free()
+	for task in clipper_automation_pending:
+		var row:=HBoxContainer.new()
+		var info:=Label.new()
+		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		info.text=str(task.get("task","Tarea automática pendiente"))
+		row.add_child(info)
+		var approve:=Button.new()
+		approve.text="Aprobar"
+		approve.pressed.connect(func()->void: _send_clipper_automation_request("/api/clipper/automations/approve",{"task_id":task.get("id",""),"decision":"approve"}))
+		row.add_child(approve)
+		var reject:=Button.new()
+		reject.text="Omitir"
+		reject.pressed.connect(func()->void: _send_clipper_automation_request("/api/clipper/automations/approve",{"task_id":task.get("id",""),"decision":"reject"}))
+		row.add_child(reject)
+		clipper_automation_list.add_child(row)
+	for automation in clipper_automation_data:
+		var row:=HBoxContainer.new()
+		row.add_theme_constant_override("separation",5)
+		var info:=Label.new()
+		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		var status: String="Activa" if automation.get("enabled",false) else "Pausada"
+		var mode: String="Supervisado" if automation.get("mode","supervised")=="supervised" else "Autónomo"
+		info.text="%s · %s · %s · cada %s min%s" % [automation.get("name","Automatización"),status,mode,str(automation.get("interval_minutes",1440)),(" · error: "+str(automation.get("last_error"))) if not str(automation.get("last_error","")).is_empty() else ""]
+		row.add_child(info)
+		var edit:=Button.new()
+		edit.text="Editar"
+		edit.pressed.connect(_load_clipper_automation_into_form.bind(automation))
+		row.add_child(edit)
+		var toggle:=Button.new()
+		toggle.text="Pausar" if automation.get("enabled",false) else "Reanudar"
+		toggle.pressed.connect(func()->void: _send_clipper_automation_request("/api/clipper/automations",{"action":"pause" if automation.get("enabled",false) else "resume","id":automation.get("id","")}))
+		row.add_child(toggle)
+		var delete:=Button.new()
+		delete.text="Eliminar"
+		delete.pressed.connect(func()->void: _send_clipper_automation_request("/api/clipper/automations",{"action":"delete","id":automation.get("id","")}))
+		row.add_child(delete)
+		clipper_automation_list.add_child(row)
+	if clipper_automation_pending.is_empty() and clipper_automation_data.is_empty():
+		var empty:=Label.new()
+		empty.text="Aún no hay automatizaciones ni aprobaciones pendientes."
+		clipper_automation_list.add_child(empty)
+
+func _load_clipper_automation_into_form(automation: Dictionary) -> void:
+	clipper_automation_edit_id=str(automation.get("id",""))
+	clipper_automation_name.text=str(automation.get("name",""))
+	clipper_automation_source.text=str(automation.get("source_directory",""))
+	clipper_automation_destination.text=str(automation.get("destination_directory",""))
+	_select_option_id(clipper_automation_profile,str(automation.get("profile_id","")))
+	_select_option_id(clipper_automation_interval,str(automation.get("interval_minutes",1440)))
+	_select_option_id(clipper_automation_count,str(automation.get("clip_count",1)))
+	clipper_automation_age.value=int(automation.get("minimum_age_minutes",2))
+	_select_option_metadata(clipper_automation_mode,str(automation.get("mode","supervised")))
+	clipper_automation_status.text="Editando «%s». Guarda para aplicar cambios." % automation.get("name","")
+
+func _select_option_id(option: OptionButton, value: String) -> void:
+	for index in range(option.item_count):
+		if str(option.get_item_id(index))==value:
+			option.select(index)
+			return
+
+func _select_option_metadata(option: OptionButton, value: String) -> void:
+	for index in range(option.item_count):
+		if str(option.get_item_metadata(index))==value:
+			option.select(index)
+			return
+
+func build_clipper_talent_ui() -> void:
+	clipper_talent_window=Window.new()
+	clipper_talent_window.title="Milo · evolución y habilidades"
+	clipper_talent_window.size=Vector2i(680,650)
+	clipper_talent_window.initial_position=Window.WINDOW_INITIAL_POSITION_CENTER_MAIN_WINDOW_SCREEN
+	clipper_talent_window.visible=false
+	style_clipper_window(clipper_talent_window)
+	var root:=VBoxContainer.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_theme_constant_override("separation",10)
+	root.add_theme_constant_override("margin_left",16)
+	root.add_theme_constant_override("margin_right",16)
+	root.add_theme_constant_override("margin_top",14)
+	root.add_theme_constant_override("margin_bottom",14)
+	clipper_talent_summary=Label.new()
+	clipper_talent_summary.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(clipper_talent_summary)
+	var tree_note:=Label.new()
+	tree_note.text="Los hitos reflejan experiencia real. Ninguna herramienta básica ni perfil se bloquea por nivel."
+	tree_note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	tree_note.add_theme_color_override("font_color",Color("9db2c5"))
+	root.add_child(tree_note)
+	clipper_talent_list=VBoxContainer.new()
+	clipper_talent_list.add_theme_constant_override("separation",8)
+	var scroll:=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.add_child(clipper_talent_list)
+	root.add_child(scroll)
+	var close:=Button.new()
+	close.text="Cerrar"
+	close.pressed.connect(func()->void: clipper_talent_window.hide())
+	root.add_child(close)
+	clipper_talent_window.add_child(root)
+	add_child(clipper_talent_window)
+
+func open_clipper_talent_tree() -> void:
+	_render_clipper_talent_tree()
+	clipper_talent_window.popup_centered()
+
+func _render_clipper_talent_tree() -> void:
+	if clipper_talent_list==null:
+		return
+	for child in clipper_talent_list.get_children():
+		child.queue_free()
+	var progression: Dictionary=latest_api_data.get("agent_progression",{}).get("presenter",{})
+	var stats: Dictionary=clipper_profile_data.get("stats",{})
+	var total_xp:=maxi(0,int(progression.get("experience_points",stats.get("experience_points",0))))
+	var per_level:=maxi(1,int(stats.get("experience_per_level",100)))
+	var level:=int(total_xp/per_level)+1
+	var xp_in_level:=total_xp%per_level
+	clipper_talent_summary.text="Nivel %d · %d XP totales · %d/%d para el siguiente nivel" % [level,total_xp,xp_in_level,per_level]
+	var talent_tree: Array=clipper_profile_data.get("capabilities",{}).get("talent_tree",[])
+	if talent_tree.is_empty():
+		var unavailable:=Label.new()
+		unavailable.text="No se pudo cargar el árbol de habilidades. Actualiza la ficha de Milo cuando la oficina esté conectada."
+		unavailable.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		clipper_talent_list.add_child(unavailable)
+		return
+	for node in talent_tree:
+		if typeof(node)!=TYPE_DICTIONARY:
+			continue
+		var card:=PanelContainer.new()
+		var content:=VBoxContainer.new()
+		content.add_theme_constant_override("separation",3)
+		var heading:=Label.new()
+		var status:=str(node.get("status","planned"))
+		var state_text: String="Hito alcanzado" if status=="mastered" else "Próximamente" if status=="planned" else "En evolución · %d/%d XP" % [mini(total_xp,int(node.get("xp_required",0))),int(node.get("xp_required",0))]
+		heading.text="%s  ·  %s" % [node.get("name","Habilidad"),state_text]
+		heading.add_theme_color_override("font_color",Color("e7c879") if status=="mastered" else Color("9db2c5"))
+		content.add_child(heading)
+		var description:=Label.new()
+		description.text=str(node.get("description",""))
+		description.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		description.add_theme_font_size_override("font_size",11)
+		content.add_child(description)
+		card.add_child(content)
+		clipper_talent_list.add_child(card)
+
 func update_clipper_summary() -> void:
 	if clipper_summary_label==null:
 		return
@@ -2172,12 +4002,593 @@ func update_clipper_summary() -> void:
 		selected_languages.append("español")
 	if clip_language_en!=null and clip_language_en.button_pressed:
 		selected_languages.append("inglés")
+	var subtitles_enabled:=clipper_subtitles_enabled==null or clipper_subtitles_enabled.button_pressed
+	var aspect:=clipper_aspect_picker.get_item_text(clipper_aspect_picker.selected) if clipper_aspect_picker!=null else "9:16"
+	var resolution:=clipper_resolution_picker.get_item_text(clipper_resolution_picker.selected) if clipper_resolution_picker!=null else "1080p"
 	var output_path:=clipper_selected_output_directory if not clipper_selected_output_directory.is_empty() else (clipper_output_directory if not clipper_output_directory.is_empty() else "outputs/projects dentro de Pixel Agents")
 	var clip_quantity: String="1 clip" if clip_count==1 else "%d clips" % clip_count
 	var clip_verb: String="Se generará" if clip_count==1 else "Se generarán"
-	clipper_summary_label.text="%s %s de %d segundos · %s.\nCada clip tendrá subtítulos en el idioma elegido.\nSe guardarán en:\n%s" % [clip_verb,clip_quantity,clip_duration,", ".join(selected_languages) if not selected_languages.is_empty() else "elige al menos un idioma",output_path]
+	var language_summary:=", ".join(selected_languages) if not selected_languages.is_empty() else "elige al menos un idioma"
+	var subtitle_summary: String="subtítulos %s" % language_summary if subtitles_enabled else "sin subtítulos"
+	if subtitles_enabled and clipper_subtitle_style_picker!=null:
+		subtitle_summary+=" · "+clipper_subtitle_style_picker.get_item_text(clipper_subtitle_style_picker.selected).to_lower()
+	var export_format: String=clipper_export_format_picker.get_item_text(clipper_export_format_picker.selected) if clipper_export_format_picker!=null else "MP4"
+	var selected_reference_id:=str(clipper_reference_style_picker.get_item_metadata(clipper_reference_style_picker.selected)) if clipper_reference_style_picker!=null and clipper_reference_style_picker.selected>=0 else ""
+	var reference_summary: String=""
+	for reference in clipper_references_data:
+		if str(reference.get("id",""))==selected_reference_id:
+			reference_summary=" · estilo: "+str(reference.get("name","referencia"))
+			break
+	clipper_summary_label.text="%s %s de %d segundos · %s · %s (%s) · %s%s.\nSe guardarán en:\n%s" % [clip_verb,clip_quantity,clip_duration,aspect,resolution,subtitle_summary,export_format,reference_summary,output_path]
+	var language_selection_invalid:=subtitles_enabled and selected_languages.is_empty()
+	var reference_selection_invalid:=clipper_edit_pace_picker!=null and clipper_edit_pace_picker.selected==3 and selected_reference_id.is_empty()
 	if clipper_generate_button!=null:
-		clipper_generate_button.disabled=clipper_source_path.is_empty() or selected_languages.is_empty()
+		clipper_generate_button.disabled=clipper_source_path.is_empty() or language_selection_invalid or reference_selection_invalid
+	if clipper_preferences_save_button!=null:
+		clipper_preferences_save_button.disabled=language_selection_invalid or reference_selection_invalid or clipper_profile_loading
+
+
+func _on_clipper_subtitles_toggled(enabled: bool, mark_dirty: bool=true) -> void:
+	clip_language_es.disabled=not enabled
+	clip_language_en.disabled=not enabled
+	clipper_subtitle_style_picker.disabled=not enabled
+	clipper_subtitle_size_picker.disabled=not enabled
+	clipper_subtitle_position_picker.disabled=not enabled
+	if mark_dirty: _mark_clipper_settings_changed()
+	else: update_clipper_summary()
+
+
+func _mark_clipper_settings_changed() -> void:
+	clipper_settings_dirty=true
+	if clipper_profiles_status!=null and not clipper_selected_profile_id.is_empty():
+		clipper_profiles_status.text="Cambios sin guardar en «%s»." % _clipper_profile_name(clipper_selected_profile_id)
+	update_clipper_summary()
+
+
+func collect_clipper_settings() -> Dictionary:
+	var languages: Array[String]=[]
+	if clip_language_es!=null and clip_language_es.button_pressed: languages.append("es")
+	if clip_language_en!=null and clip_language_en.button_pressed: languages.append("en")
+	var output_path:=clipper_selected_output_directory
+	if output_path==clipper_output_directory: output_path=""
+	return {
+		"aspect_ratio":clipper_aspect_picker.get_item_text(clipper_aspect_picker.selected) if clipper_aspect_picker!=null else "9:16",
+		"resolution":clipper_resolution_picker.get_item_text(clipper_resolution_picker.selected) if clipper_resolution_picker!=null else "1080p",
+		"clip_count":clip_count_picker.get_item_id(clip_count_picker.selected) if clip_count_picker!=null else 3,
+		"clip_duration_seconds":clip_duration_picker.get_item_id(clip_duration_picker.selected) if clip_duration_picker!=null else 30,
+		"languages":languages,
+		"subtitles_enabled":clipper_subtitles_enabled==null or clipper_subtitles_enabled.button_pressed,
+		"subtitle_style":["classic","bold","boxed"][clipper_subtitle_style_picker.selected] if clipper_subtitle_style_picker!=null else "classic",
+		"subtitle_size":["small","medium","large"][clipper_subtitle_size_picker.selected] if clipper_subtitle_size_picker!=null else "medium",
+		"subtitle_position":["bottom","top","center"][clipper_subtitle_position_picker.selected] if clipper_subtitle_position_picker!=null else "bottom",
+		"edit_style":["balanced","hook_first","spread"][clipper_edit_style_picker.selected] if clipper_edit_style_picker!=null else "balanced",
+		"edit_pace":["calm","balanced","fast","reference"][clipper_edit_pace_picker.selected] if clipper_edit_pace_picker!=null else "balanced",
+		"reference_style_id":str(clipper_reference_style_picker.get_item_metadata(clipper_reference_style_picker.selected)) if clipper_reference_style_picker!=null and clipper_reference_style_picker.selected>=0 else "",
+		"music_file":clipper_music_file,
+		"music_volume":clipper_music_volume_slider.value if clipper_music_volume_slider!=null else 0.12,
+		"export_format":["mp4","mov","mkv"][clipper_export_format_picker.selected] if clipper_export_format_picker!=null else "mp4",
+		"output_directory":output_path,
+	}
+
+func request_clipper_references() -> void:
+	if clipper_reference_request!=null: return
+	clipper_reference_request=HTTPRequest.new()
+	clipper_reference_request.timeout=20.0
+	add_child(clipper_reference_request)
+	clipper_reference_request.request_completed.connect(_on_clipper_references_response.bind(clipper_reference_request,false,""))
+	var url:=API_URL.replace("/api/status","/api/clipper/references")
+	if clipper_reference_request.request(url)!=OK:
+		clipper_reference_request.queue_free()
+		clipper_reference_request=null
+		if clipper_reference_status!=null: clipper_reference_status.text="No se pudieron consultar los estilos locales."
+
+func _request_clipper_reference_action(action: String, payload: Dictionary) -> void:
+	if clipper_reference_request!=null: return
+	clipper_reference_request=HTTPRequest.new()
+	clipper_reference_request.timeout=1800.0 if action=="analyze" else 20.0
+	add_child(clipper_reference_request)
+	clipper_reference_request.request_completed.connect(_on_clipper_references_response.bind(clipper_reference_request,true,action))
+	var body:=payload.duplicate(true)
+	body["action"]=action
+	var headers:=PackedStringArray(["Content-Type: application/json"])
+	var url:=API_URL.replace("/api/status","/api/clipper/references")
+	if clipper_reference_request.request(url,headers,HTTPClient.METHOD_POST,JSON.stringify(body))!=OK:
+		clipper_reference_request.queue_free()
+		clipper_reference_request=null
+		if clipper_reference_status!=null: clipper_reference_status.text="No se pudo enviar la acción de referencia."
+
+func _on_clipper_references_response(result: int,response_code: int,_headers: PackedStringArray,body: PackedByteArray,request_node: HTTPRequest,was_action: bool,action: String) -> void:
+	if clipper_reference_request==request_node: clipper_reference_request=null
+	if is_instance_valid(request_node): request_node.queue_free()
+	var response_text:=body.get_string_from_utf8().strip_edges()
+	var parsed: Variant=JSON.parse_string(response_text) if response_text.begins_with("{") else null
+	if result!=HTTPRequest.RESULT_SUCCESS or response_code<200 or response_code>=300 or typeof(parsed)!=TYPE_DICTIONARY:
+		var detail:=str(parsed.get("error","")) if typeof(parsed)==TYPE_DICTIONARY else ""
+		if clipper_reference_status!=null: clipper_reference_status.text="No se pudo completar la referencia. "+detail
+		return
+	var items: Variant=parsed.get("references",[])
+	if typeof(items)!=TYPE_ARRAY: return
+	clipper_references_data.clear()
+	for item in items:
+		if typeof(item)==TYPE_DICTIONARY: clipper_references_data.append(item)
+	if was_action:
+		clipper_selected_reference_id=str(parsed.get("selected_reference_id",""))
+		if action=="analyze":
+			clipper_reference_filename=""
+			clipper_reference_file_label.text="Referencia analizada: "+str(clipper_selected_reference_id)
+		elif action=="delete":
+			clipper_reference_name_input.text=""
+			clipper_reference_instructions_input.text=""
+			clipper_reference_file_label.text="No hay vídeo seleccionado."
+	var load_error:=str(parsed.get("error",""))
+	if clipper_reference_picker!=null:
+		clipper_reference_picker.clear()
+		clipper_reference_picker.add_item("Añadir una referencia nueva")
+		clipper_reference_picker.set_item_metadata(0,"")
+	for index in range(clipper_reference_style_picker.item_count):
+		clipper_reference_style_picker.remove_item(0)
+	clipper_reference_style_picker.add_item("Sin referencia")
+	clipper_reference_style_picker.set_item_metadata(0,"")
+	for reference in clipper_references_data:
+		var reference_id:=str(reference.get("id",""))
+		var reference_name:=str(reference.get("name","Estilo"))
+		clipper_reference_picker.add_item(reference_name)
+		clipper_reference_picker.set_item_metadata(clipper_reference_picker.item_count-1,reference_id)
+		clipper_reference_style_picker.add_item(reference_name)
+		clipper_reference_style_picker.set_item_metadata(clipper_reference_style_picker.item_count-1,reference_id)
+		if reference_id==clipper_reference_style_id:
+			clipper_reference_style_picker.select(clipper_reference_style_picker.item_count-1)
+	if clipper_reference_picker!=null:
+		for index in range(clipper_reference_picker.item_count):
+			if str(clipper_reference_picker.get_item_metadata(index))==clipper_selected_reference_id:
+				clipper_reference_picker.select(index)
+				break
+	if not was_action and not load_error.is_empty():
+		clipper_reference_status.text=load_error
+	elif was_action:
+		clipper_reference_status.text="Análisis guardado. Los rasgos visuales no inferidos quedan como instrucciones." if action=="analyze" else "Cambios guardados localmente."
+	elif clipper_reference_status!=null:
+		clipper_reference_status.text="%d estilo(s) de referencia local(es)." % clipper_references_data.size()
+	if not was_action and not clipper_settings_dirty and not clipper_profiles_data.is_empty():
+		_apply_selected_clipper_profile()
+	if was_action and action=="analyze" and not clipper_selected_reference_id.is_empty():
+		_show_selected_clipper_reference()
+
+func _on_clipper_reference_selected(index: int) -> void:
+	if clipper_reference_picker==null or index<0: return
+	clipper_selected_reference_id=str(clipper_reference_picker.get_item_metadata(index))
+	_show_selected_clipper_reference()
+
+func _on_clipper_reference_style_profile_selected(index: int) -> void:
+	if clipper_reference_style_picker==null or index<0: return
+	clipper_reference_style_id=str(clipper_reference_style_picker.get_item_metadata(index))
+	if clipper_edit_pace_picker!=null:
+		if not clipper_reference_style_id.is_empty():
+			clipper_edit_pace_picker.select(3)
+		elif clipper_edit_pace_picker.selected==3:
+			clipper_edit_pace_picker.select(1)
+	_mark_clipper_settings_changed()
+
+func _show_selected_clipper_reference() -> void:
+	var reference: Dictionary={}
+	for item in clipper_references_data:
+		if str(item.get("id",""))==clipper_selected_reference_id:
+			reference=item
+			break
+	if reference.is_empty():
+		clipper_reference_name_input.text=""
+		clipper_reference_instructions_input.text=""
+		clipper_reference_file_label.text="No hay vídeo seleccionado." if clipper_reference_filename.is_empty() else "Vídeo: "+clipper_reference_filename
+		return
+	clipper_reference_name_input.text=str(reference.get("name",""))
+	clipper_reference_instructions_input.text=str(reference.get("instructions",""))
+	clipper_reference_file_label.text="Vídeo local: "+str(reference.get("filename",""))
+	var analysis: Dictionary=reference.get("analysis",{})
+	var cuts_per_minute:=float(analysis.get("cuts_per_minute",0.0))
+	var pace_name: String={"calm":"pausado","balanced":"natural","fast":"rápido"}.get(str(analysis.get("recommendations",{}).get("edit_pace","balanced")),"natural")
+	var story:=str(analysis.get("narrative_summary",""))
+	var not_analyzed: Array=analysis.get("not_analyzed",[])
+	clipper_reference_status.text="%.1f min · %dx%d · %.1f cambios de plano/min · ritmo recomendado: %s." % [float(analysis.get("duration_seconds",0.0))/60.0,int(analysis.get("width",0)),int(analysis.get("height",0)),cuts_per_minute,pace_name]
+	if not story.is_empty(): clipper_reference_status.text+="\nEstructura narrativa (inferida del texto): "+story
+	if not not_analyzed.is_empty(): clipper_reference_status.text+="\nNo medido: "+", ".join(not_analyzed)
+
+func import_clipper_reference_source(path: String) -> void:
+	var extension:=path.get_extension().to_lower()
+	if not ["mp4","mov","mkv","webm","avi","m4v"].has(extension):
+		clipper_reference_status.text="Formato no admitido. Elige MP4, MOV, MKV, WEBM, AVI o M4V."
+		return
+	var source:=FileAccess.open(path,FileAccess.READ)
+	if source==null or source.get_length()>1000000000:
+		clipper_reference_status.text="No se pudo leer la referencia o supera 1 GB."
+		return
+	if clipper_source_directory.is_empty():
+		clipper_reference_status.text="Actualiza primero la lista local de Clipper."
+		return
+	var reference_dir:=clipper_source_directory.get_base_dir().path_join("authorized_references")
+	DirAccess.make_dir_recursive_absolute(reference_dir)
+	var filename:=path.get_file()
+	var normalized_source:=path.replace("\\","/").to_lower()
+	var destination_path:=reference_dir.path_join(filename)
+	if normalized_source==destination_path.replace("\\","/").to_lower():
+		clipper_reference_filename=filename
+		source.close()
+	else:
+		var source_size:=source.get_length()
+		var index:=2
+		while FileAccess.file_exists(destination_path):
+			filename=path.get_basename().get_file()+"_"+str(index)+"."+extension
+			destination_path=reference_dir.path_join(filename)
+			index+=1
+		var destination:=FileAccess.open(destination_path,FileAccess.WRITE)
+		if destination==null:
+			source.close()
+			clipper_reference_status.text="No se pudo copiar el vídeo a inputs/authorized_references."
+			return
+		var copied:=0
+		while source.get_position()<source_size:
+			var chunk:=source.get_buffer(mini(1048576,source_size-source.get_position()))
+			if chunk.is_empty(): break
+			destination.store_buffer(chunk)
+			copied+=chunk.size()
+		source.close()
+		destination.close()
+		if copied!=source_size:
+			DirAccess.remove_absolute(destination_path)
+			clipper_reference_status.text="La copia de la referencia quedó incompleta."
+			return
+		clipper_reference_filename=filename
+	clipper_selected_reference_id=""
+	if clipper_reference_picker!=null: clipper_reference_picker.select(0)
+	clipper_reference_name_input.text=""
+	clipper_reference_instructions_input.text=""
+	clipper_reference_file_label.text="Vídeo listo: "+clipper_reference_filename
+	clipper_reference_status.text="Escribe un nombre e instrucciones y pulsa Analizar y guardar."
+
+func analyze_clipper_reference_from_ui() -> void:
+	var name:=clipper_reference_name_input.text.strip_edges()
+	if clipper_reference_filename.is_empty() or name.is_empty():
+		clipper_reference_status.text="Elige un vídeo y escribe un nombre antes de analizar."
+		return
+	clipper_reference_status.text="Analizando el vídeo local con FFmpeg y Faster-Whisper; puede tardar unos minutos…"
+	_request_clipper_reference_action("analyze",{"filename":clipper_reference_filename,"name":name,"instructions":clipper_reference_instructions_input.text.strip_edges()})
+
+func update_clipper_reference_from_ui() -> void:
+	if clipper_selected_reference_id.is_empty():
+		clipper_reference_status.text="Selecciona un estilo guardado para actualizar sus instrucciones."
+		return
+	_request_clipper_reference_action("update",{"id":clipper_selected_reference_id,"name":clipper_reference_name_input.text.strip_edges(),"instructions":clipper_reference_instructions_input.text.strip_edges()})
+
+func delete_clipper_reference_from_ui() -> void:
+	if clipper_selected_reference_id.is_empty():
+		clipper_reference_status.text="Selecciona un estilo guardado para eliminarlo."
+		return
+	_request_clipper_reference_action("delete",{"id":clipper_selected_reference_id})
+
+func request_clipper_profiles() -> void:
+	if clipper_profiles_request!=null:
+		return
+	clipper_profiles_request=HTTPRequest.new()
+	clipper_profiles_request.timeout=8.0
+	add_child(clipper_profiles_request)
+	clipper_profiles_request.request_completed.connect(_on_clipper_profiles_response.bind(clipper_profiles_request,false,""))
+	var url:=API_URL.replace("/api/status","/api/agents/presenter/profiles")
+	if clipper_profiles_request.request(url)!=OK:
+		clipper_profiles_request.queue_free()
+		clipper_profiles_request=null
+		if clipper_profiles_status!=null: clipper_profiles_status.text="No se pudieron consultar los perfiles locales."
+
+func _request_clipper_profile_action(action: String, profile_id: String, extra: Dictionary) -> void:
+	if clipper_profiles_request!=null:
+		return
+	if clipper_settings_dirty and action in ["set_default","duplicate","delete"]:
+		if clipper_profiles_status!=null: clipper_profiles_status.text="Guarda los cambios del perfil actual antes de realizar esa acción."
+		return
+	clipper_profiles_request=HTTPRequest.new()
+	clipper_profiles_request.timeout=8.0
+	add_child(clipper_profiles_request)
+	clipper_profiles_request.request_completed.connect(_on_clipper_profiles_response.bind(clipper_profiles_request,true,action))
+	var body:=extra.duplicate(true)
+	body["action"]=action
+	body["id"]=profile_id
+	if action in ["create","duplicate"]: body["name"]=clipper_profile_name_input.text.strip_edges()
+	if action=="duplicate": body.erase("settings")
+	if action=="create": body["settings"]=collect_clipper_settings()
+	var headers:=PackedStringArray(["Content-Type: application/json"])
+	var url:=API_URL.replace("/api/status","/api/agents/presenter/profiles")
+	var error_code:=clipper_profiles_request.request(url,headers,HTTPClient.METHOD_POST,JSON.stringify(body))
+	if error_code!=OK:
+		clipper_profiles_request.queue_free()
+		clipper_profiles_request=null
+		if clipper_profiles_status!=null: clipper_profiles_status.text="No se pudo guardar el perfil."
+		if clipper_preferences_pending_run:
+			clipper_preferences_pending_run=false
+			show_clip_notice("No se pudo guardar el perfil; no inicié el procesamiento.")
+
+func save_current_clipper_profile() -> void:
+	if clipper_profiles_data.is_empty() or clipper_selected_profile_id.is_empty():
+		if clipper_profiles_status!=null: clipper_profiles_status.text="Cargando perfiles…"
+		request_clipper_profiles()
+		return
+	_request_clipper_profile_action("save",clipper_selected_profile_id,collect_clipper_settings())
+
+func _on_clipper_profiles_response(result: int,response_code: int,_headers: PackedStringArray,body: PackedByteArray,request_node: HTTPRequest,was_action: bool,action: String) -> void:
+	if clipper_profiles_request==request_node: clipper_profiles_request=null
+	if is_instance_valid(request_node): request_node.queue_free()
+	var response_text:=body.get_string_from_utf8().strip_edges()
+	var parsed: Variant=JSON.parse_string(response_text) if response_text.begins_with("{") else null
+	if result!=HTTPRequest.RESULT_SUCCESS or response_code<200 or response_code>=300 or typeof(parsed)!=TYPE_DICTIONARY:
+		var detail:=str(parsed.get("error","")) if typeof(parsed)==TYPE_DICTIONARY else ""
+		if clipper_profiles_status!=null: clipper_profiles_status.text="No se pudo actualizar el perfil. "+detail
+		if clipper_preferences_pending_run:
+			clipper_preferences_pending_run=false
+			show_clip_notice("No se pudo guardar el perfil; no inicié el procesamiento.")
+		return
+	if was_action:
+		clipper_selected_profile_id=str(parsed.get("selected_profile_id",clipper_selected_profile_id))
+		if action in ["save","create","duplicate"]: clipper_settings_dirty=false
+		if clipper_profiles_status!=null:
+			clipper_profiles_status.text="Perfil guardado." if action in ["save","create","duplicate"] else "Perfil predeterminado actualizado." if action=="set_default" else "Perfil eliminado."
+	var items: Variant=parsed.get("profiles",[])
+	if typeof(items)!=TYPE_ARRAY:
+		if clipper_profiles_status!=null: clipper_profiles_status.text=str(parsed.get("error","La lista de perfiles no es válida."))
+		return
+	clipper_profiles_data.clear()
+	for item in items:
+		if typeof(item)==TYPE_DICTIONARY: clipper_profiles_data.append(item)
+	clipper_default_profile_id=str(parsed.get("default_profile_id",clipper_default_profile_id))
+	if clipper_automation_profile!=null:
+		var previous_profile_id:=str(clipper_automation_profile.get_item_metadata(clipper_automation_profile.selected)) if clipper_automation_profile.selected>=0 else ""
+		clipper_automation_profile.clear()
+		for profile in clipper_profiles_data:
+			clipper_automation_profile.add_item(str(profile.get("name","Perfil")))
+			clipper_automation_profile.set_item_metadata(clipper_automation_profile.item_count-1,str(profile.get("id","")))
+		_select_option_metadata(clipper_automation_profile,previous_profile_id if not previous_profile_id.is_empty() else clipper_default_profile_id)
+	if not was_action and clipper_selected_profile_id.is_empty(): clipper_selected_profile_id=clipper_default_profile_id
+	if was_action and clipper_selected_profile_id.is_empty(): clipper_selected_profile_id=str(parsed.get("selected_profile_id",clipper_default_profile_id))
+	if clipper_profile_picker!=null:
+		clipper_profile_picker.clear()
+		for profile in clipper_profiles_data:
+			var item_name:=str(profile.get("name","Perfil"))
+			if str(profile.get("id",""))==clipper_default_profile_id: item_name+=" · predeterminado"
+			clipper_profile_picker.add_item(item_name)
+			clipper_profile_picker.set_item_metadata(clipper_profile_picker.item_count-1,str(profile.get("id","")))
+			if str(profile.get("id",""))==clipper_selected_profile_id: clipper_profile_picker.select(clipper_profile_picker.item_count-1)
+		if clipper_profile_picker.selected<0 and clipper_profile_picker.item_count>0:
+			clipper_profile_picker.select(0)
+			clipper_selected_profile_id=str(clipper_profile_picker.get_item_metadata(0))
+	if not was_action and clipper_profiles_status!=null:
+		var load_error:=str(parsed.get("error",""))
+		clipper_profiles_status.text=load_error if not load_error.is_empty() else "Perfil predeterminado: "+_clipper_profile_name(clipper_default_profile_id)
+	if not clipper_settings_dirty:
+		_apply_selected_clipper_profile()
+	if not was_action and clipper_preferences_pending_run:
+		clipper_pending_job_settings=collect_clipper_settings()
+		_request_clipper_profile_action("save",clipper_selected_profile_id,clipper_pending_job_settings)
+	elif was_action and action=="save" and clipper_preferences_pending_run:
+		clipper_preferences_pending_run=false
+		var pending:=clipper_pending_job_settings.duplicate(true)
+		clipper_pending_job_settings.clear()
+		if clipper_preferences_status!=null: clipper_preferences_status.text="Perfil guardado; iniciando el trabajo."
+		submit_clipper_job(pending)
+
+func _clipper_profile_name(profile_id: String) -> String:
+	for profile in clipper_profiles_data:
+		if str(profile.get("id",""))==profile_id: return str(profile.get("name","Perfil"))
+	return profile_id
+
+func _apply_selected_clipper_profile() -> void:
+	for profile in clipper_profiles_data:
+		if str(profile.get("id",""))==clipper_selected_profile_id:
+			var settings: Variant=profile.get("settings",{})
+			if typeof(settings)==TYPE_DICTIONARY: apply_clipper_settings(settings)
+			clipper_settings_dirty=false
+			return
+
+func _on_clipper_profile_selected(index: int) -> void:
+	if index<0 or clipper_profile_picker==null: return
+	var profile_id:=str(clipper_profile_picker.get_item_metadata(index))
+	if clipper_settings_dirty:
+		if clipper_profiles_status!=null: clipper_profiles_status.text="Guarda los cambios del perfil actual antes de cambiar."
+		for i in range(clipper_profile_picker.item_count):
+			if str(clipper_profile_picker.get_item_metadata(i))==clipper_selected_profile_id: clipper_profile_picker.select(i)
+		return
+	clipper_selected_profile_id=profile_id
+	_apply_selected_clipper_profile()
+	if clipper_profiles_status!=null: clipper_profiles_status.text="Editando: "+_clipper_profile_name(profile_id)
+
+func _open_clipper_profile_name_dialog(action: String) -> void:
+	clipper_profile_name_action=action
+	clipper_profile_name_input.text=""
+	clipper_profile_name_dialog.title="Duplicar perfil" if action=="duplicate" else "Crear perfil personalizado"
+	clipper_profile_name_dialog.popup_centered(Vector2i(400,150))
+	clipper_profile_name_input.grab_focus()
+
+func _on_clipper_profile_name_confirmed() -> void:
+	var action:=clipper_profile_name_action
+	_request_clipper_profile_action(action,clipper_selected_profile_id,{})
+
+func _confirm_delete_clipper_profile() -> void:
+	var current:=_clipper_profile_name(clipper_selected_profile_id)
+	var is_builtin:=clipper_selected_profile_id in ["tiktok","youtube_shorts","instagram_reels"]
+	if is_builtin:
+		if clipper_profiles_status!=null: clipper_profiles_status.text="Los tres perfiles iniciales se conservan; puedes editarlos o duplicarlos."
+		return
+	clipper_profile_delete_dialog.dialog_text="¿Eliminar el perfil «%s»? Esta acción no se puede deshacer." % current
+	clipper_profile_delete_dialog.popup_centered(Vector2i(430,150))
+
+
+func request_clipper_profile(save: bool) -> void:
+	if clipper_profile_request!=null:
+		if save: clipper_profile_save_after_load=true
+		return
+	if save and clipper_profile_data.is_empty():
+		clipper_profile_save_after_load=true
+		request_clipper_profile(false)
+		return
+	clipper_profile_request=HTTPRequest.new()
+	clipper_profile_request.timeout=8.0
+	add_child(clipper_profile_request)
+	clipper_profile_request.request_completed.connect(_on_clipper_profile_response.bind(clipper_profile_request,save))
+	var url:=API_URL.replace("/api/status","/api/agents/presenter/profile")
+	var error_code:=OK
+	if save:
+		clipper_profile_loading=true
+		clipper_preferences_status.text="Guardando las preferencias de Milo…"
+		clipper_preferences_save_button.disabled=true
+		var headers:=PackedStringArray(["Content-Type: application/json"])
+		var payload:=JSON.stringify({"settings":collect_clipper_settings()})
+		error_code=clipper_profile_request.request(url,headers,HTTPClient.METHOD_POST,payload)
+	else:
+		error_code=clipper_profile_request.request(url)
+	if error_code!=OK:
+		clipper_profile_request.queue_free()
+		clipper_profile_request=null
+		clipper_profile_loading=false
+		if clipper_preferences_status!=null: clipper_preferences_status.text="No se pudieron consultar las preferencias locales."
+		if clipper_preferences_save_button!=null: clipper_preferences_save_button.disabled=false
+		clipper_preferences_pending_run=false
+		clipper_profile_save_after_load=false
+
+
+func _on_clipper_profile_response(result: int,response_code: int,_headers: PackedStringArray,body: PackedByteArray,request_node: HTTPRequest,was_save: bool) -> void:
+	if clipper_profile_request==request_node:
+		clipper_profile_request=null
+	if is_instance_valid(request_node): request_node.queue_free()
+	clipper_profile_loading=false
+	var parsed: Variant=null
+	var response_text:=body.get_string_from_utf8().strip_edges()
+	if result==HTTPRequest.RESULT_SUCCESS and response_text.begins_with("{"):
+		parsed=JSON.parse_string(response_text)
+	if result!=HTTPRequest.RESULT_SUCCESS or response_code<200 or response_code>=300 or typeof(parsed)!=TYPE_DICTIONARY:
+		var detail:=str(parsed.get("error","")) if typeof(parsed)==TYPE_DICTIONARY else ""
+		clipper_profile_error="no disponibles (se reintentará)"
+		if clipper_preferences_status!=null:
+			clipper_preferences_status.text=("No se pudieron guardar las preferencias. " if was_save else "No se pudieron cargar las preferencias. ")+detail
+		if clipper_preferences_save_button!=null: clipper_preferences_save_button.disabled=false
+		if clipper_preferences_pending_run:
+			clipper_preferences_pending_run=false
+			show_clip_notice("No se pudo guardar la configuración; no inicié el procesamiento.")
+		clipper_profile_save_after_load=false
+		return
+	if was_save:
+		clipper_settings_dirty=false
+		if clipper_preferences_status!=null: clipper_preferences_status.text="Preferencias guardadas en este equipo. Se aplicarán a los próximos trabajos."
+		if clipper_preferences_save_button!=null: clipper_preferences_save_button.disabled=false
+		if clipper_preferences_pending_run:
+			clipper_preferences_pending_run=false
+			var pending:=clipper_pending_job_settings.duplicate(true)
+			clipper_pending_job_settings.clear()
+			submit_clipper_job(pending)
+		return
+	clipper_profile_data=parsed.get("profile",{}) if typeof(parsed.get("profile",{}))==TYPE_DICTIONARY else {}
+	clipper_profile_error=""
+	if not clipper_settings_dirty:
+		if clipper_profiles_data.is_empty():
+			apply_clipper_settings(clipper_profile_data.get("settings",{}))
+		else:
+			_apply_selected_clipper_profile()
+	update_clipper_personal_card()
+	if clipper_preferences_status!=null:
+		var settings_error:=str(clipper_profile_data.get("settings_error",""))
+		clipper_preferences_status.text=settings_error if not settings_error.is_empty() else ("Hay cambios sin guardar." if clipper_settings_dirty else "Preferencias locales cargadas.")
+	if clipper_profile_save_after_load:
+		clipper_profile_save_after_load=false
+		request_clipper_profile(true)
+
+
+func apply_clipper_settings(settings: Dictionary) -> void:
+	clipper_profile_loading=true
+	for picker_setting in [
+		[clipper_aspect_picker,str(settings.get("aspect_ratio","9:16"))],
+		[clipper_resolution_picker,str(settings.get("resolution","1080p"))],
+		[clipper_subtitle_style_picker,{"classic":"Clásico","bold":"Negrita","boxed":"Recuadro"}.get(str(settings.get("subtitle_style","classic")),"Clásico")],
+		[clipper_subtitle_size_picker,{"small":"Pequeño","medium":"Mediano","large":"Grande"}.get(str(settings.get("subtitle_size","medium")),"Mediano")],
+		[clipper_subtitle_position_picker,{"bottom":"Abajo","top":"Arriba","center":"Centro"}.get(str(settings.get("subtitle_position","bottom")),"Abajo")],
+		[clipper_edit_style_picker,{"balanced":"Equilibrado","hook_first":"Gancho al inicio","spread":"Momentos variados"}.get(str(settings.get("edit_style","balanced")),"Equilibrado")],
+		[clipper_edit_pace_picker,{"calm":"Pausado","balanced":"Natural","fast":"Rápido","reference":"Según referencia"}.get(str(settings.get("edit_pace","balanced")),"Natural")],
+		[clipper_export_format_picker,str(settings.get("export_format","mp4")).to_upper()],
+	]:
+		var picker:=picker_setting[0] as OptionButton
+		var wanted:=str(picker_setting[1])
+		for index in range(picker.item_count):
+			if picker.get_item_text(index)==wanted:
+				picker.select(index)
+				break
+	var clip_count:=int(settings.get("clip_count",3))
+	for index in range(clip_count_picker.item_count):
+		if clip_count_picker.get_item_id(index)==clip_count:
+			clip_count_picker.select(index)
+			break
+	var duration:=int(settings.get("clip_duration_seconds",30))
+	for index in range(clip_duration_picker.item_count):
+		if clip_duration_picker.get_item_id(index)==duration:
+			clip_duration_picker.select(index)
+			break
+	var languages: Array=settings.get("languages",["es"])
+	clip_language_es.set_pressed_no_signal(languages.has("es"))
+	clip_language_en.set_pressed_no_signal(languages.has("en"))
+	clipper_subtitles_enabled.set_pressed_no_signal(bool(settings.get("subtitles_enabled",true)))
+	clipper_music_file=str(settings.get("music_file",""))
+	if clipper_music_label!=null: clipper_music_label.text="Música: "+clipper_music_file if not clipper_music_file.is_empty() else "Sin música"
+	if clipper_music_volume_slider!=null: clipper_music_volume_slider.value=float(settings.get("music_volume",0.12))
+	clipper_reference_style_id=str(settings.get("reference_style_id",""))
+	if clipper_reference_style_picker!=null:
+		clipper_reference_style_picker.select(0)
+		for index in range(clipper_reference_style_picker.item_count):
+			if str(clipper_reference_style_picker.get_item_metadata(index))==clipper_reference_style_id:
+				clipper_reference_style_picker.select(index)
+				break
+	_on_clipper_subtitles_toggled(clipper_subtitles_enabled.button_pressed,false)
+	var saved_output:=str(settings.get("output_directory",""))
+	if not saved_output.is_empty():
+		clipper_selected_output_directory=saved_output
+	elif not clipper_output_directory.is_empty():
+		clipper_selected_output_directory=clipper_output_directory
+	clipper_profile_loading=false
+	update_clipper_summary()
+
+
+func update_clipper_personal_card() -> void:
+	if clipper_personal_card==null:
+		return
+	clipper_personal_card.visible=selected_agent_id=="presenter"
+	var stats: Dictionary=clipper_profile_data.get("stats",{})
+	var progression: Dictionary=latest_api_data.get("agent_progression",{}).get("presenter",{})
+	if not progression.is_empty():
+		var total_xp:=maxi(0,int(progression.get("experience_points",0)))
+		var per_level:=100
+		var current_level:=int(total_xp/per_level)+1
+		var xp_in_level:=total_xp%per_level
+		if clipper_experience_label!=null:
+			clipper_experience_label.text="Nivel %d · %d/%d XP" % [current_level,xp_in_level,per_level]
+		if clipper_experience_bar!=null:
+			clipper_experience_bar.value=xp_in_level
+	else:
+		var profile_level:=int(stats.get("level",1))
+		if clipper_experience_label!=null: clipper_experience_label.text="Nivel %d · %d/%d XP" % [profile_level,int(stats.get("level_progress",0)),int(stats.get("experience_per_level",100))]
+		if clipper_experience_bar!=null: clipper_experience_bar.value=int(stats.get("level_progress",0))
+	var recent_tasks: Array=latest_api_data.get("task_history",[])
+	if not recent_tasks.is_empty():
+		var completed:=0
+		var failed:=0
+		var has_clipper_task:=false
+		for task in recent_tasks:
+			if typeof(task)!=TYPE_DICTIONARY or str(task.get("agent_id",""))!="presenter" or not str(task.get("task","" )).begins_with("Clipper:"): continue
+			has_clipper_task=true
+			if str(task.get("state",""))=="Completado": completed+=1
+			elif str(task.get("state",""))=="Error": failed+=1
+		if has_clipper_task: stats={"completed_tasks":completed,"failed_tasks":failed}
+	var completion_summary: String="Ediciones: %d completadas · %d con error" % [int(stats.get("completed_tasks",0)),int(stats.get("failed_tasks",0))]
+	if clipper_task_stats_label!=null: clipper_task_stats_label.text=completion_summary
+	if clipper_personality_label!=null:
+		clipper_personality_label.text=str(clipper_profile_data.get("personality","Editor audiovisual cercano y meticuloso."))
+	if clipper_skills_label!=null:
+		var skills: Array=clipper_profile_data.get("capabilities",{}).get("skills",[])
+		var available_skills: Array[String]=[]
+		for skill in skills:
+			if typeof(skill)==TYPE_DICTIONARY and str(skill.get("status",""))=="available":
+				available_skills.append(str(skill.get("name","")))
+		clipper_skills_label.text="Habilidades: "+(" · ".join(available_skills) if not available_skills.is_empty() else (clipper_profile_error if not clipper_profile_error.is_empty() else "consultando capacidades"))
 
 func import_clipper_source(path: String) -> void:
 	clipper_file_dialog.hide()
@@ -2234,6 +4645,39 @@ func import_clipper_source(path: String) -> void:
 	show_clip_notice("Vídeo copiado y listo para procesar.")
 	update_clipper_summary()
 
+func import_clipper_music(path: String) -> void:
+	var extension:=path.get_extension().to_lower()
+	if not ["mp3","wav","m4a","aac","flac","ogg"].has(extension):
+		show_clip_notice("Formato de audio no admitido.")
+		return
+	if clipper_source_directory.is_empty():
+		show_clip_notice("Actualiza primero la lista local de Clipper.")
+		return
+	var source:=FileAccess.open(path,FileAccess.READ)
+	if source==null or source.get_length()>250000000:
+		show_clip_notice("No se pudo leer la pista o supera 250 MB.")
+		return
+	var music_dir:=clipper_source_directory.get_base_dir().path_join("authorized_music")
+	DirAccess.make_dir_recursive_absolute(music_dir)
+	var destination_name:=path.get_file()
+	var destination_path:=music_dir.path_join(destination_name)
+	var suffix:=2
+	while FileAccess.file_exists(destination_path):
+		destination_name=path.get_basename().get_file()+"_"+str(suffix)+"."+extension
+		destination_path=music_dir.path_join(destination_name)
+		suffix+=1
+	var destination:=FileAccess.open(destination_path,FileAccess.WRITE)
+	if destination==null:
+		source.close()
+		show_clip_notice("No se pudo copiar la música a inputs/authorized_music.")
+		return
+	destination.store_buffer(source.get_buffer(source.get_length()))
+	source.close()
+	destination.close()
+	clipper_music_file=destination_name
+	if clipper_music_label!=null: clipper_music_label.text="Música: "+destination_name
+	_mark_clipper_settings_changed()
+
 func open_clipper_output() -> void:
 	if not clipper_selected_output_directory.is_empty():
 		clipper_output_dialog.current_dir=clipper_selected_output_directory
@@ -2241,12 +4685,12 @@ func open_clipper_output() -> void:
 
 func set_clipper_output(path: String) -> void:
 	clipper_selected_output_directory=path
-	update_clipper_summary()
+	_mark_clipper_settings_changed()
 	show_clip_notice("Los clips se guardarán en: "+path)
 
 func reset_clipper_output() -> void:
 	clipper_selected_output_directory=clipper_output_directory
-	update_clipper_summary()
+	_mark_clipper_settings_changed()
 
 func show_clip_notice(message: String) -> void:
 	if phase_label!=null: phase_label.text=message
@@ -2283,10 +4727,16 @@ func open_clipper_settings() -> void:
 		request_local_videos()
 		show_clip_notice("Preparando Clipper…")
 		return
+	if clipper_profile_data.is_empty() and clipper_profile_request==null:
+		request_clipper_profile(false)
+	if clipper_profiles_data.is_empty() and clipper_profiles_request==null:
+		request_clipper_profiles()
+	if clipper_references_data.is_empty() and clipper_reference_request==null:
+		request_clipper_references()
 	if not clipper_source_path.is_empty() and FileAccess.file_exists(clipper_source_path):
 		clip_source_label.text=clipper_source_path.get_file()+" · listo para procesar"
 	update_clipper_summary()
-	clipper_dialog.popup_centered(Vector2i(800,620))
+	clipper_dialog.popup_centered(Vector2i(800,760))
 
 func open_clipper_results() -> void:
 	if clipper_results_directory.is_empty():
@@ -2300,6 +4750,11 @@ func open_clipper_results() -> void:
 func open_clip_library() -> void:
 	show_workflow_section("publisher")
 	request_publisher_clips()
+
+
+func open_clipper_history() -> void:
+	if right_tabs!=null: right_tabs.current_tab=1
+	if task_history_label!=null: task_history_label.show()
 
 func review_programmer_proposal() -> void:
 	if apply_code_button!=null and apply_code_button.visible: ask_apply_code_proposal()
@@ -2333,10 +4788,12 @@ func build_agent_manager(hud: Control) -> void:
 	stack.add_theme_constant_override("separation",6)
 	roster_panel.add_child(stack)
 	var header:=HBoxContainer.new()
+	header.mouse_filter=Control.MOUSE_FILTER_STOP
 	stack.add_child(header)
 	var heading:=Label.new()
 	heading.text="MI EQUIPO"
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	heading.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	heading.add_theme_font_size_override("font_size",14)
 	heading.add_theme_color_override("font_color",Color("e7c879"))
 	header.add_child(heading)
@@ -2359,10 +4816,23 @@ func build_agent_manager(hud: Control) -> void:
 	roster_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	roster_list.add_theme_constant_override("separation",5)
 	scroll.add_child(roster_list)
+	var footer:=HBoxContainer.new()
+	var footer_spacer:=Control.new()
+	footer_spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	footer.add_child(footer_spacer)
+	var resize_grip:=Button.new()
+	resize_grip.text="↘"
+	resize_grip.custom_minimum_size=Vector2(28,20)
+	footer.add_child(resize_grip)
+	stack.add_child(footer)
+	register_floating_window(roster_panel,header,resize_grip,"team")
 
 func toggle_agent_manager() -> void:
 	roster_panel.visible=not roster_panel.visible
 	if roster_panel.visible:
+		context_panel.hide()
+		if workspace_panel!=null and workspace_panel.visible:
+			toggle_agent_workspace()
 		roster_status_label.text="Cargando roster…"
 		request_agent_roster()
 
@@ -2427,6 +4897,8 @@ func set_agent_active(agent: Dictionary, active: bool) -> void:
 	var agent_id:=str(agent["id"])
 	if not active:
 		cancel_motion(agent)
+		if break_reservation_agent_id==agent_id:
+			break_reservation_agent_id=""
 		set_agent_pose(agent,false)
 		agent["mode"]="inactive"
 		set_activity(agent,"inactive")
@@ -2435,27 +4907,29 @@ func set_agent_active(agent: Dictionary, active: bool) -> void:
 		station["root"].visible=false
 		station["chair"].visible=false
 		actor.visible=false
+		(agent["navigation"] as NavigationAgent3D).avoidance_enabled=false
 		agent["picker"].input_ray_pickable=false
 		agent["picker"].collision_layer=0
 		requested_breaks.erase(agent_id)
 	else:
-		var spec: Dictionary=agent["spec"]
-		var start_node:=str(spec["start"])
 		station["root"].visible=true
 		station["chair"].visible=true
-		actor.position=station["seat"]
+		actor.position=station["standby"]
 		actor.visible=true
 		agent["picker"].input_ray_pickable=true
 		agent["picker"].collision_layer=1
-		agent["node"]=start_node
+		agent["node"]=str(station["standby_node"])
 		agent["previous"]=""
 		agent["steps"]=0
 		agent["mode"]="available"
-		set_agent_pose(agent,true)
+		set_agent_pose(agent,false)
+		(agent["navigation"] as NavigationAgent3D).avoidance_enabled=true
 		update_station(agent,"idle")
 		set_activity(agent,"Disponible")
+		schedule_idle(agent,randf_range(24.0,40.0))
 	if agent_activity_labels.has(agent_id):
 		agent_activity_labels[agent_id].visible=active
+	refresh_agent_selector()
 
 func configure_agent_profile(agent: Dictionary, profile: Dictionary) -> void:
 	var old_id:=str(agent["id"])
@@ -2522,7 +4996,28 @@ func apply_agent_roster(roster: Array) -> void:
 				break
 	if not bool(active_lookup.get(selected_agent_id,false)) and first_active!="":
 		set_selected_agent(first_active,false)
+	for agent in agents:
+		if not bool(agent.get("active",false)):
+			continue
+		(agent["navigation"] as NavigationAgent3D).avoidance_enabled=true
+		if agent["mode"]=="available" and not (agent["timer"] as Timer).is_stopped():
+			continue
+		if agent["mode"]=="available":
+			schedule_idle(agent,randf_range(24.0,40.0))
 	rebuild_agent_manager()
+
+func apply_default_agent_roster() -> void:
+	var defaults: Array=[]
+	for agent_id in FREE_TEAM_AGENT_IDS:
+		var identity: Dictionary=FREE_TEAM_AGENT_DEFAULTS.get(agent_id,{})
+		defaults.append({
+			"id":agent_id,
+			"name":str(identity.get("name",agent_id)),
+			"role":str(identity.get("role",agent_id)),
+			"custom":agent_id=="publisher",
+			"active":true,
+		})
+	apply_agent_roster(defaults)
 
 func delete_custom_agent(agent_id: String) -> void:
 	if roster_request!=null:
@@ -2633,27 +5128,30 @@ func select_team_agent(agent_id: String) -> void:
 	roster_panel.hide()
 
 func render_chat_history() -> void:
-	if chat_transcript==null:
-		return
 	var conversations: Dictionary=latest_api_data.get("chat_history",{})
 	var messages: Array=conversations.get(selected_agent_id,[])
 	var signature:=selected_agent_id+":"+JSON.stringify(messages)
-	if signature==chat_rendered_signature:
-		return
+	if signature==chat_rendered_signature: return
 	chat_rendered_signature=signature
-	chat_transcript.clear()
-	if messages.is_empty():
-		chat_transcript.append_text("Empieza una conversación con "+str(get_agent_spec(selected_agent_id).get("name","el agente"))+".")
-	else:
-		for item in messages:
-			var role:=str(item.get("role","assistant"))
-			var speaker: String="TÚ" if role=="user" else str(get_agent_spec(selected_agent_id).get("name","AGENTE")).to_upper()
-			chat_transcript.append_text(speaker+"\n"+str(item.get("content",""))+"\n\n")
+	if chat_transcript!=null:
+		chat_transcript.clear()
+		if messages.is_empty():
+			chat_transcript.append_text("Empieza una conversación con "+str(get_agent_spec(selected_agent_id).get("name","el agente"))+".")
+		else:
+			for item in messages:
+				var role:=str(item.get("role","assistant"))
+				var speaker: String="TÚ" if role=="user" else str(get_agent_spec(selected_agent_id).get("name","AGENTE")).to_upper()
+				chat_transcript.append_text(speaker+"\n"+str(item.get("content",""))+"\n\n")
+	if workspace_chat_transcript!=null:
+		workspace_chat_signature=""
+		if workspace_panel!=null and workspace_panel.visible: _render_workspace_chat()
 
-func submit_chat_message() -> void:
+func submit_chat_message(from_workspace: bool=false) -> void:
 	if chat_request!=null:
 		return
-	var message:=chat_input.text.strip_edges()
+	var source_input:=workspace_chat_input if from_workspace else chat_input
+	var source_hint:=workspace_chat_hint if from_workspace else chat_hint
+	var message:=source_input.text.strip_edges()
 	if message.is_empty():
 		return
 	chat_request=HTTPRequest.new()
@@ -2662,14 +5160,18 @@ func submit_chat_message() -> void:
 	add_child(chat_request)
 	chat_request.request_completed.connect(_on_chat_response.bind(chat_request))
 	var headers:=PackedStringArray(["Content-Type: application/json"])
-	var error_code:=chat_request.request(API_URL.replace("/api/status","/api/chat"),headers,HTTPClient.METHOD_POST,JSON.stringify({"agent":selected_agent_id,"message":message}))
+	var active_sessions: Dictionary=latest_api_data.get("active_chat_sessions",{})
+	var payload: Dictionary={"agent":selected_agent_id,"message":message}
+	var session_id:=str(active_sessions.get(selected_agent_id,""))
+	if not session_id.is_empty(): payload["session_id"]=session_id
+	var error_code:=chat_request.request(API_URL.replace("/api/status","/api/chat"),headers,HTTPClient.METHOD_POST,JSON.stringify(payload))
 	if error_code!=OK:
-		chat_hint.text="No se pudo contactar con el servicio local."
+		source_hint.text="No se pudo contactar con el servicio local."
 		chat_request.queue_free()
 		chat_request=null
 	else:
-		chat_input.clear()
-		chat_hint.text="Enviando a "+str(get_agent_spec(selected_agent_id).get("name","el agente"))+"…"
+		source_input.clear()
+		source_hint.text="Enviando a "+str(get_agent_spec(selected_agent_id).get("name","el agente"))+"…"
 
 func _on_chat_response(result: int,response_code: int,_headers: PackedStringArray,body: PackedByteArray,request_node: HTTPRequest) -> void:
 	var parsed: Variant=JSON.parse_string(body.get_string_from_utf8())
@@ -2678,9 +5180,12 @@ func _on_chat_response(result: int,response_code: int,_headers: PackedStringArra
 	if chat_request==request_node:
 		chat_request=null
 	if result!=HTTPRequest.RESULT_SUCCESS or response_code<200 or response_code>=300:
-		chat_hint.text=str(parsed.get("error","No se pudo enviar el mensaje.")) if typeof(parsed)==TYPE_DICTIONARY else "No se pudo contactar con el servicio local."
+		var detail:=str(parsed.get("error","No se pudo enviar el mensaje.")) if typeof(parsed)==TYPE_DICTIONARY else "No se pudo contactar con el servicio local."
+		chat_hint.text=detail
+		if workspace_chat_hint!=null: workspace_chat_hint.text=detail
 		return
 	chat_hint.text="El agente está respondiendo…"
+	if workspace_chat_hint!=null: workspace_chat_hint.text="El agente está respondiendo…"
 	request_status()
 
 func update_hud_layout() -> void:
@@ -2691,8 +5196,10 @@ func update_hud_layout() -> void:
 	var sidebar_width:=clampf(viewport_size.x*0.31,340.0,430.0) if sidebar_visible else 0.0
 	work_panel_control.offset_left=-sidebar_width-20.0
 	work_panel_control.offset_right=-20.0
-	if roster_panel!=null:
+	if roster_panel!=null and not floating_window_rects.has("team"):
 		roster_panel.offset_bottom=maxf(310.0,viewport_size.y-184.0)
+	elif roster_panel!=null:
+		_clamp_floating_window(roster_panel,_floating_window_min_size("team"))
 	if camera==null:
 		return
 	var scene_left:=22.0
@@ -2721,6 +5228,12 @@ func agent_display_name(agent_id: String) -> String:
 func update_selected_agent_card() -> void:
 	if selection_label==null:
 		return
+	if clip_preview_section!=null:
+		clip_preview_section.visible=selected_agent_id=="presenter" and clip_preview_row!=null and clip_preview_row.get_child_count()>0
+	if clipper_progress_section!=null and selected_agent_id!="presenter":
+		clipper_progress_section.hide()
+	elif selected_agent_id=="presenter" and not latest_api_data.is_empty():
+		update_clipper_progress(latest_api_data)
 	var spec:=get_agent_spec(selected_agent_id)
 	var agent_name:=str(spec.get("name",selected_agent_id))
 	selection_label.text=agent_name+" · "+str(spec.get("role","AGENTE"))
@@ -2763,7 +5276,7 @@ func update_selected_agent_card() -> void:
 	status_label.text="●  "+selected_status
 	var summaries: Dictionary={
 		"news":"Investiga temas, consulta catálogos abiertos y presenta candidatos con su fuente y licencia.",
-		"presenter":"Transcribe vídeos autorizados, prepara subtítulos y exporta clips verticales.",
+		"presenter":"Edita vídeos locales autorizados, aplica tus preferencias y exporta clips listos para revisar.",
 		"publisher":"Crea títulos, descripciones y hashtags; mantiene los borradores pendientes de tu aprobación.",
 		"bitcoin":"Analiza investigación y fuentes sobre Bitcoin con el modelo local.",
 		"altcoins":"Resume información y riesgos de protocolos a partir de las fuentes proporcionadas.",
@@ -2772,6 +5285,7 @@ func update_selected_agent_card() -> void:
 	}
 	if agent_summary_label!=null:
 		agent_summary_label.text=str(summaries.get(selected_agent_id,"Agente personalizado. Consulta su especialidad en el gestor de agentes."))
+	update_clipper_personal_card()
 	if chat_panel!=null:
 		var chat_title: Label=chat_panel.get_child(0).get_child(0)
 		chat_title.text="HABLA CON "+agent_name.to_upper()+" · "+str(spec.get("role","AGENTE"))
@@ -2873,7 +5387,7 @@ func start_backend() -> void:
 		return
 	backend_start_attempted=true
 	backend_retry_deadline=Time.get_ticks_msec()+15000
-	OS.set_environment("PIXEL_AGENTS_PORT","8768")
+	OS.set_environment("PIXEL_AGENTS_PORT","8774")
 	var bundled_script:=FileAccess.open("res://backend/office.py",FileAccess.READ)
 	if bundled_script==null:
 		show_connection_error()
@@ -2950,10 +5464,6 @@ func _on_status_response(result: int, response_code: int, _headers: PackedString
 	if typeof(parsed) != TYPE_DICTIONARY:
 		show_connection_error()
 		return
-	if not startup_chat_clear_complete:
-		if not startup_chat_clear_requested:
-			request_startup_chat_clear()
-		return
 	connection_label.text="API LOCAL · CONECTADA"
 	connection_label.add_theme_color_override("font_color",Color("8ddd91"))
 	apply_real_status(parsed)
@@ -2966,32 +5476,15 @@ func _on_status_response(result: int, response_code: int, _headers: PackedString
 		roster_bootstrap_requested=true
 		request_agent_roster()
 
-func request_startup_chat_clear() -> void:
-	startup_chat_clear_requested=true
-	var clear_request:=HTTPRequest.new()
-	clear_request.timeout=8.0
-	add_child(clear_request)
-	clear_request.request_completed.connect(_on_startup_chat_clear_completed.bind(clear_request))
-	var headers:=PackedStringArray(["Content-Type: application/json"])
-	var err:=clear_request.request(API_URL.replace("/api/status","/api/chat/clear"),headers,HTTPClient.METHOD_POST,"{}")
-	if err!=OK:
-		clear_request.queue_free()
-		startup_chat_clear_requested=false
-
-func _on_startup_chat_clear_completed(result: int,response_code: int,_headers: PackedStringArray,_body: PackedByteArray,request_node: HTTPRequest) -> void:
-	if is_instance_valid(request_node): request_node.queue_free()
-	startup_chat_clear_complete=true
-	latest_api_data["chat_history"]={}
-	chat_rendered_signature=""
-	if chat_transcript!=null: chat_transcript.clear()
-	if result!=HTTPRequest.RESULT_SUCCESS or response_code<200 or response_code>=300:
-		chat_hint.text="Chat nuevo. El servidor no pudo borrar el historial anterior."
-	request_status()
-
 func apply_real_status(data: Dictionary) -> void:
 	latest_api_data=data.duplicate(true)
+	if clipper_profile_data.is_empty() and clipper_profile_request==null and Time.get_ticks_msec()>=clipper_profile_retry_after_msec:
+		clipper_profile_retry_after_msec=Time.get_ticks_msec()+5000
+		request_clipper_profile(false)
 	update_agent_activity(data.get("agent_activity",[]))
 	render_task_history(data.get("task_history",[]))
+	if workspace_panel!=null and workspace_panel.visible:
+		render_agent_workspace()
 	var phase := str(data.get("phase",""))
 	var api_status := str(data.get("status","idle"))
 	update_clipper_progress(data)
@@ -3051,7 +5544,7 @@ func apply_real_status(data: Dictionary) -> void:
 func update_clipper_progress(data: Dictionary) -> void:
 	if clipper_progress_section==null or clipper_progress_bar==null:
 		return
-	var active_clipper:=str(data.get("agent_id",""))=="presenter" and str(data.get("phase","" )).begins_with("Clipper ·") and str(data.get("status",""))=="working"
+	var active_clipper:=selected_agent_id=="presenter" and str(data.get("agent_id",""))=="presenter" and str(data.get("phase","" )).begins_with("Clipper ·") and str(data.get("status",""))=="working"
 	if not active_clipper:
 		clipper_progress_section.hide()
 		if str(data.get("status",""))!="working":
@@ -3087,13 +5580,16 @@ func load_clipper_previews(run_directory: String) -> void:
 		clip_preview_row.remove_child(child)
 		child.queue_free()
 	var languages: Array=[]
+	var export_format: String="mp4"
 	var manifest_path:=run_directory.path_join("manifest.json")
 	if FileAccess.file_exists(manifest_path):
 		var manifest_file:=FileAccess.open(manifest_path,FileAccess.READ)
 		if manifest_file!=null:
 			var manifest: Variant=JSON.parse_string(manifest_file.get_as_text())
-			if typeof(manifest)==TYPE_DICTIONARY and typeof(manifest.get("target_languages",[]))==TYPE_ARRAY:
-				languages=manifest.get("target_languages",[])
+			if typeof(manifest)==TYPE_DICTIONARY:
+				if typeof(manifest.get("target_languages",[]))==TYPE_ARRAY:
+					languages=manifest.get("target_languages",[])
+				export_format=str(manifest.get("export_format","mp4"))
 	if languages.is_empty():
 		languages=["es","en"]
 	var language:=str(languages[0])
@@ -3106,7 +5602,7 @@ func load_clipper_previews(run_directory: String) -> void:
 		if preview_image.load(preview_path)!=OK:
 			continue
 		var preview_texture:=ImageTexture.create_from_image(preview_image)
-		var clip_path:=run_directory.path_join("clip_%02d_%s.mp4" % [index,language])
+		var clip_path:=run_directory.path_join("clip_%02d_%s.%s" % [index,language,export_format])
 		if not FileAccess.file_exists(clip_path):
 			continue
 		var card:=PanelContainer.new()
@@ -3150,7 +5646,7 @@ func load_clipper_previews(run_directory: String) -> void:
 		card_content.add_child(open_button)
 		clip_preview_row.add_child(card)
 		loaded_count+=1
-	clip_preview_section.visible=loaded_count>0
+	clip_preview_section.visible=selected_agent_id=="presenter" and loaded_count>0
 
 func _open_clipper_preview(path: String) -> void:
 	if FileAccess.file_exists(path):
@@ -3295,22 +5791,38 @@ func _on_local_videos_response(result: int,response_code: int,_headers: PackedSt
 	update_clipper_summary()
 	if clipper_settings_pending:
 		clipper_settings_pending=false
-		clipper_dialog.popup_centered(Vector2i(800,620))
+		if clipper_profile_data.is_empty() and clipper_profile_request==null:
+			request_clipper_profile(false)
+		clipper_dialog.popup_centered(Vector2i(800,760))
 
 func start_clipper() -> void:
 	if clipper_source_path.is_empty():
 		show_clip_notice("Elige primero un vídeo del PC.")
 		return
-	var languages: Array[String]=[]
-	if clip_language_es!=null and clip_language_es.button_pressed:
-		languages.append("es")
-	if clip_language_en!=null and clip_language_en.button_pressed:
-		languages.append("en")
-	if languages.is_empty():
+	var settings:=collect_clipper_settings()
+	var selected_languages: Array=settings.get("languages",[])
+	if bool(settings.get("subtitles_enabled",true)) and selected_languages.is_empty():
 		show_clip_notice("Selecciona al menos un idioma para los subtítulos.")
 		return
-	var clip_count:=clip_count_picker.get_item_id(clip_count_picker.selected) if clip_count_picker!=null else 1
-	var clip_duration:=clip_duration_picker.get_item_id(clip_duration_picker.selected) if clip_duration_picker!=null else 30
+	if str(settings.get("edit_pace","balanced"))=="reference" and str(settings.get("reference_style_id","")).is_empty():
+		show_clip_notice("Elige un estilo de referencia o cambia el ritmo antes de continuar.")
+		return
+	clipper_pending_job_settings=settings
+	clipper_preferences_pending_run=true
+	if clipper_profiles_data.is_empty() or clipper_selected_profile_id.is_empty():
+		if clipper_profiles_status!=null: clipper_profiles_status.text="Cargando perfiles antes de iniciar…"
+		request_clipper_profiles()
+		return
+	if clipper_preferences_status!=null: clipper_preferences_status.text="Guardando el perfil antes de iniciar…"
+	_request_clipper_profile_action("save",clipper_selected_profile_id,settings)
+
+
+func submit_clipper_job(settings: Dictionary) -> void:
+	var languages: Array=settings.get("languages",[])
+	var clip_count:=int(settings.get("clip_count",3))
+	var clip_duration:=int(settings.get("clip_duration_seconds",30))
+	var output_directory:=str(settings.get("output_directory",""))
+	if output_directory.is_empty(): output_directory=clipper_output_directory
 	clipper_dialog.hide()
 	clipper_results_directory=""
 	clipper_preview_task_id=""
@@ -3321,8 +5833,8 @@ func start_clipper() -> void:
 	if clipper_open_results_button!=null:
 		clipper_open_results_button.disabled=true
 	clip_folder_label.text="Procesando %d %s de %d segundos…" % [clip_count,"clip" if clip_count==1 else "clips",clip_duration]
-	show_clip_notice("Clipper está creando %d %s de %d segundos. La salida será: %s" % [clip_count,"clip" if clip_count==1 else "clips",clip_duration,clipper_output_directory])
-	post_action("/api/clipper/process",{"filename":clipper_source_path.get_file(),"languages":languages,"clip_count":clip_count,"clip_duration_seconds":clip_duration,"output_directory":clipper_selected_output_directory if not clipper_selected_output_directory.is_empty() else clipper_output_directory})
+	show_clip_notice("Clipper está creando %d %s de %d segundos en %s." % [clip_count,"clip" if clip_count==1 else "clips",clip_duration,output_directory])
+	post_action("/api/clipper/process",{"filename":clipper_source_path.get_file(),"languages":languages,"clip_count":clip_count,"clip_duration_seconds":clip_duration,"subtitles_enabled":bool(settings.get("subtitles_enabled",true)),"output_directory":output_directory,"profile_id":clipper_selected_profile_id,"settings":settings})
 
 func request_publisher_clips() -> void:
 	if publisher_clips_request!=null:
@@ -3496,39 +6008,64 @@ func update_station(agent: Dictionary, state: String) -> void:
 func send_to_work(agent: Dictionary) -> void:
 	if agent["mode"]=="working" or agent["mode"]=="to-desk":
 		return
+	var agent_id:=str(agent["id"])
+	if break_reservation_agent_id==agent_id:
+		break_reservation_agent_id=""
+	requested_breaks.erase(agent_id)
+	(agent["timer"] as Timer).stop()
 	cancel_motion(agent)
 	agent["cup"].visible=false
 	set_agent_pose(agent,false)
 	agent["mode"]="to-desk"
 	set_activity(agent,"YENDO A SU PUESTO")
-	walk_to_position(agent,agent["station"]["seat"],int(agent["generation"]),func():
-		if agent["mode"]!="to-desk": return
-		agent["mode"]="working"
-		set_agent_pose(agent,true)
-		set_activity(agent,"TRABAJANDO")
-	)
+	var home_node:=str(agent["station"]["standby_node"])
+	var generation:=int(agent["generation"])
+	var arrived: bool=await walk_via_route(agent,home_node,agent["station"]["seat"],generation)
+	if not arrived or generation!=int(agent["generation"]) or agent["mode"]!="to-desk":
+		return
+	agent["mode"]="working"
+	set_agent_pose(agent,true)
+	set_activity(agent,"TRABAJANDO")
+	start_next_requested_break()
 
 func leave_work(agent: Dictionary, failed: bool=false) -> void:
 	cancel_motion(agent)
 	agent["cup"].visible=false
-	set_agent_pose(agent,true)
 	if failed:
+		set_agent_pose(agent,true)
 		agent["mode"]="error"
 		set_activity(agent,"ERROR")
 	else:
-		agent["mode"]="available"
-		set_activity(agent,"Disponible")
+		set_agent_pose(agent,false)
+		agent["mode"]="returning"
+		set_activity(agent,"APARTÁNDOSE DE SU SILLA")
 	var break_kind:=str(requested_breaks.get(str(agent["id"]),""))
 	requested_breaks.erase(str(agent["id"]))
-	if break_kind!="": begin_break(agent,break_kind)
+	if failed:
+		if break_kind!="": begin_break(agent,break_kind,false)
+		return
+	var generation:=int(agent["generation"])
+	var home_node:=str(agent["station"]["standby_node"])
+	var home_point: Vector3=agent["station"]["standby"]
+	var cleared_chair: bool=await walk_via_route(agent,home_node,home_point,generation)
+	if not cleared_chair or generation!=int(agent["generation"]) or str(agent.get("mode",""))!="returning":
+		return
+	agent["node"]=home_node
+	agent["mode"]="available"
+	set_activity(agent,"Disponible")
+	if break_kind!="":
+		begin_break(agent,break_kind,false)
+	else:
+		schedule_idle(agent,randf_range(2.0,5.0))
 
 func set_agent_pose(agent: Dictionary, seated: bool) -> void:
+	agent["seated"]=seated
 	for i in range(agent["legs"].size()):
 		var side: float = -0.13 if i==0 else 0.13
 		if seated:
-			agent["legs"][i].position=Vector3(side,0.67,-0.02)
+			agent["legs"][i].position=Vector3(side,0.79,-0.29)
 			agent["legs"][i].rotation.x=PI/2.0
-			agent["shoes"][i].position=Vector3(side,0.36,-0.34)
+			agent["shoes"][i].position=Vector3(side,0.30,-0.50)
 		else:
 			agent["legs"][i].position=Vector3(side,0.48,0.02)
 			agent["legs"][i].rotation.x=0.0
@@ -3553,72 +6090,193 @@ func set_activity(agent: Dictionary, activity: String) -> void:
 	agent["tag"].text="●  "+str(agent["spec"].get("name","Agente")).to_upper()+" · "+str(agent["spec"].get("role","AGENTE"))
 
 func schedule_idle(agent: Dictionary, delay: float) -> void:
-	# Un agente disponible espera instrucciones en su puesto; no pasea sin motivo.
-	agent["timer"].stop()
+	var timer: Timer=agent["timer"]
+	timer.stop()
+	if not bool(agent.get("active",false)) or str(agent.get("mode",""))!="available":
+		return
+	timer.wait_time=maxf(0.1,delay)
+	timer.start()
 
 func _on_idle_timeout(agent: Dictionary) -> void:
 	if agent["mode"]=="on-break":
 		end_break(agent)
-	elif agent["mode"]=="walking":
+	elif agent["mode"]=="available":
 		idle_move(agent)
 
 func idle_move(agent: Dictionary) -> void:
-	return
+	if not bool(agent.get("active",false)) or str(agent.get("mode",""))!="available":
+		return
+	if break_reservation_agent_id!="":
+		schedule_idle(agent,randf_range(8.0,14.0))
+		return
+	var kind:= "cafe" if randf()<0.52 else "lounge"
+	begin_break(agent,kind,true)
 
-func begin_break(agent: Dictionary, kind: String) -> void:
+func begin_break(agent: Dictionary, kind: String, ambient: bool=false) -> void:
+	var agent_id:=str(agent["id"])
+	if break_reservation_agent_id!="" and break_reservation_agent_id!=agent_id:
+		if ambient:
+			schedule_idle(agent,randf_range(8.0,14.0))
+		else:
+			requested_breaks[agent_id]=kind
+		return
+	break_reservation_agent_id=agent_id
+	agent["ambient_break"]=ambient
 	cancel_motion(agent)
+	(agent["timer"] as Timer).stop()
 	agent["mode"]="break-travel"
-	set_activity(agent,"YENDO POR CAFÉ" if kind=="cafe" else "YENDO A DESCANSAR")
+	set_activity(agent,"CAMINANDO A POR CAFÉ" if kind=="cafe" else "CAMINANDO A DESCANSAR")
 	var destination: String="cafe_stop" if kind=="cafe" else ("lounge_left" if randf()<0.5 else "lounge_stop")
-	walk_to_position(agent,route_points[destination],int(agent["generation"]),func():
-		if agent["mode"]!="break-travel": return
-		agent["node"]=destination
-		agent["mode"]="on-break"
-		agent["steps"]=0
-		if kind=="lounge": set_agent_pose(agent,true)
-		agent["cup"].visible=kind=="cafe"
-		set_activity(agent,"TOMANDO CAFÉ" if kind=="cafe" else "DESCANSANDO")
-		var timer: Timer=agent["timer"]
-		timer.wait_time=4.0+randf()*4.0
-		timer.start()
-	)
+	var moved: bool=await walk_via_route(agent,destination,route_points[destination],int(agent["generation"]))
+	if not moved:
+		if agent["mode"]=="break-travel":
+			agent["mode"]="available"
+			set_activity(agent,"Disponible")
+		_schedule_after_break_failure(agent)
+		agent["ambient_break"]=false
+		return
+	if agent["mode"]!="break-travel":
+		return
+	agent["node"]=destination
+	agent["mode"]="on-break"
+	agent["steps"]=0
+	if destination=="lounge_left" or destination=="lounge_right": set_agent_pose(agent,true)
+	agent["cup"].visible=kind=="cafe"
+	set_activity(agent,"TOMANDO CAFÉ" if kind=="cafe" else "DESCANSANDO")
+	var timer: Timer=agent["timer"]
+	timer.wait_time=randf_range(5.0,8.5) if ambient else randf_range(4.0,7.0)
+	timer.start()
 
 func end_break(agent: Dictionary) -> void:
 	agent["cup"].visible=false
 	set_agent_pose(agent,false)
-	agent["mode"]="break-travel"
-	set_activity(agent,"VOLVIENDO")
-	var home_node: String=str(agent["station"]["access"])
-	walk_to_position(agent,agent["station"]["seat"],int(agent["generation"]),func():
+	agent["mode"]="returning"
+	set_activity(agent,"VOLVIENDO A SU PUESTO")
+	var home_node: String=str(agent["station"]["standby_node"])
+	var home_position: Vector3=agent["station"]["standby"]
+	var moved: bool=await walk_via_route(agent,home_node,home_position,int(agent["generation"]))
+	if moved:
 		agent["node"]=home_node
 		agent["mode"]="available"
 		agent["steps"]=0
-		set_agent_pose(agent,true)
+		set_agent_pose(agent,false)
 		set_activity(agent,"Disponible")
-	)
+		if bool(agent.get("ambient_break",false)):
+			agent["ambient_trips"]=int(agent.get("ambient_trips",0))+1
+		agent["ambient_break"]=false
+		schedule_idle(agent,randf_range(10.0,18.0))
+	else:
+		if agent["mode"]=="returning":
+			agent["mode"]="error"
+			set_activity(agent,"ERROR")
+	_release_break_reservation(str(agent["id"]))
+	start_next_requested_break()
+
+func _schedule_after_break_failure(agent: Dictionary) -> void:
+	_release_break_reservation(str(agent["id"]))
+	schedule_idle(agent,randf_range(12.0,20.0))
+	start_next_requested_break()
+
+func _release_break_reservation(agent_id: String) -> void:
+	if break_reservation_agent_id==agent_id:
+		break_reservation_agent_id=""
+
+func start_next_requested_break() -> void:
+	if break_reservation_agent_id!="":
+		return
+	for agent in agents:
+		var agent_id:=str(agent["id"])
+		var kind:=str(requested_breaks.get(agent_id,""))
+		if kind.is_empty() or not bool(agent.get("active",false)) or str(agent.get("mode",""))!="available":
+			continue
+		requested_breaks.erase(agent_id)
+		begin_break(agent,kind,false)
+		return
 
 func shortest_route(start: String, goal: String) -> Array[String]:
 	if start==goal: return [start]
-	var queue: Array[String]=[start]
+	if not route_graph.has(start) or not route_graph.has(goal): return []
+	var pending: Array[String]=[start]
 	var previous: Dictionary={start:""}
-	var cursor:=0
-	while cursor<queue.size():
-		var current: String=queue[cursor]
-		cursor+=1
+	var costs: Dictionary={start:0.0}
+	while not pending.is_empty():
+		var current: String=""
+		var lowest_cost:=INF
+		for candidate in pending:
+			var candidate_cost:=float(costs.get(candidate,INF))
+			if candidate_cost<lowest_cost:
+				lowest_cost=candidate_cost
+				current=candidate
+		pending.erase(current)
+		if current==goal: break
 		for neighbor_value in route_graph.get(current,[]):
 			var neighbor: String=str(neighbor_value)
-			if previous.has(neighbor): continue
+			var a: Vector3=route_points[current]
+			var b: Vector3=route_points[neighbor]
+			var edge_cost:=Vector2(a.x-b.x,a.z-b.z).length()
+			if neighbor in ["north_west","west_mid","south_west"]:
+				edge_cost+=5.0
+			var proposed_cost:=lowest_cost+edge_cost
+			if proposed_cost>=float(costs.get(neighbor,INF)): continue
+			costs[neighbor]=proposed_cost
 			previous[neighbor]=current
-			if neighbor==goal:
-				var path: Array[String]=[goal]
-				var parent: String=current
-				while parent!="":
-					path.push_front(parent)
-					if parent==start: break
-					parent=str(previous.get(parent,""))
-				return path
-			queue.append(neighbor)
-	return []
+			if not pending.has(neighbor): pending.append(neighbor)
+	if not previous.has(goal): return []
+	var path: Array[String]=[goal]
+	var parent:=str(previous.get(goal,""))
+	while parent!="":
+		path.push_front(parent)
+		if parent==start: break
+		parent=str(previous.get(parent,""))
+	return path if path[0]==start else []
+
+func nearest_route_node(position: Vector3) -> String:
+	var best_node: String=""
+	var best_distance:=INF
+	for node_value in route_points.keys():
+		var node_name:=str(node_value)
+		if node_name in ["cafe_stop","lounge_left","lounge_stop"]:
+			continue
+		var point: Vector3=route_points[node_name]
+		var distance:=Vector2(point.x-position.x,point.z-position.z).length()
+		if distance<best_distance:
+			best_distance=distance
+			best_node=node_name
+	return best_node
+
+func walk_via_route(agent: Dictionary, destination_node: String, destination: Vector3, generation: int) -> bool:
+	if not route_points.has(destination_node):
+		return await walk_to_position(agent,destination,generation)
+	var actor:=agent["actor"] as Node3D
+	if actor.global_position.distance_to(destination)<0.28:
+		agent["node"]=destination_node
+		return true
+	var start_node:=str(agent.get("node",""))
+	if not route_points.has(start_node):
+		start_node=nearest_route_node(actor.global_position)
+		agent["node"]=start_node
+	if start_node.is_empty():
+		return false
+	var start_point: Vector3=route_points[start_node]
+	if actor.global_position.distance_to(start_point)>0.32:
+		if not await walk_to_position(agent,start_point,generation):
+			return false
+	var path:=shortest_route(start_node,destination_node)
+	if path.is_empty():
+		push_error("No hay una ruta por pasillos desde %s hasta %s." % [start_node,destination_node])
+		return false
+	for index in range(1,path.size()):
+		var next_node:=path[index]
+		var segment_target: Vector3=route_points[next_node]
+		var segment_ok: bool=await walk_to_position(agent,segment_target,generation)
+		if not segment_ok:
+			print("ROUTE_SEGMENT_BLOCKED · %s · %s→%s · pos=%s" % [str(agent["spec"].get("name","Agente")),str(agent.get("node","")),next_node,str(actor.global_position)])
+			return false
+		agent["node"]=next_node
+	if actor.global_position.distance_to(destination)>0.28:
+		if not await walk_to_position(agent,destination,generation):
+			return false
+	return true
 
 func walk_path(agent: Dictionary, path: Array[String], callback: Callable=Callable()) -> void:
 	var generation: int=int(agent["generation"])
@@ -3647,7 +6305,8 @@ func walk_path_to(agent: Dictionary, path: Array[String], destination: Vector3, 
 		callback.call()
 
 func walk_to_position(agent: Dictionary, destination: Vector3, generation: int, callback: Callable=Callable()) -> bool:
-	if generation!=int(agent["generation"]): return false
+	if generation!=int(agent["generation"]):
+		return false
 	if not navigation_ready:
 		for _frame in range(240):
 			if generation!=int(agent["generation"]): return false
@@ -3658,6 +6317,9 @@ func walk_to_position(agent: Dictionary, destination: Vector3, generation: int, 
 			set_activity(agent,"ERROR")
 			show_agent_notification(agent,"La navegación de la oficina no se ha podido preparar.",true)
 			return false
+	var acquired: bool=await acquire_motion_slot(agent,generation)
+	if not acquired:
+		return false
 	var actor: Node3D=agent["actor"]
 	var nav: NavigationAgent3D=agent["navigation"]
 	nav.avoidance_enabled=true
@@ -3665,6 +6327,9 @@ func walk_to_position(agent: Dictionary, destination: Vector3, generation: int, 
 	world_destination.y=actor.global_position.y
 	nav.target_position=world_destination
 	await get_tree().physics_frame
+	if generation!=int(agent["generation"]):
+		release_motion_slot(agent)
+		return false
 	# NavigationAgent3D no calcula la primera ruta hasta esta llamada.
 	var initial_next_position:=nav.get_next_path_position()
 	var stuck_time:=0.0
@@ -3675,7 +6340,7 @@ func walk_to_position(agent: Dictionary, destination: Vector3, generation: int, 
 		frame_count+=1
 		await get_tree().physics_frame
 		if generation!=int(agent["generation"]):
-			nav.avoidance_enabled=false
+			release_motion_slot(agent)
 			return false
 		var next_position:=nav.get_next_path_position()
 		var direction:=next_position-actor.global_position
@@ -3684,11 +6349,11 @@ func walk_to_position(agent: Dictionary, destination: Vector3, generation: int, 
 			nav.set_velocity(Vector3.ZERO)
 			continue
 		direction=direction.normalized()
-		var requested_velocity:=direction*1.25
+		var requested_velocity:=direction*1.05
 		nav.set_velocity(requested_velocity)
 		var safe_velocity: Vector3=await nav.velocity_computed
 		if generation!=int(agent["generation"]):
-			nav.avoidance_enabled=false
+			release_motion_slot(agent)
 			return false
 		physics_delta=1.0/maxf(Engine.physics_ticks_per_second,1)
 		var before:=actor.global_position
@@ -3702,6 +6367,23 @@ func walk_to_position(agent: Dictionary, destination: Vector3, generation: int, 
 				nav.target_position=world_destination
 				stuck_time=0.0
 			continue
+		if not movement_segment_is_clear(before,nearest_walkable):
+			nav.set_velocity(Vector3.ZERO)
+			stuck_time+=physics_delta
+			if stuck_time>1.5:
+				release_motion_slot(agent)
+				agent["mode"]="error"
+				set_activity(agent,"ERROR")
+				show_agent_notification(agent,"He detenido el paseo porque el paso está bloqueado.",true)
+				return false
+			continue
+		if not position_clear_of_other_agents(agent,nearest_walkable,0.52):
+			nav.set_velocity(Vector3.ZERO)
+			stuck_time+=physics_delta
+			if stuck_time>2.5:
+				nav.target_position=world_destination
+				stuck_time=0.0
+			continue
 		actor.global_position=Vector3(nearest_walkable.x,before.y,nearest_walkable.z)
 		if Vector2(actor.global_position.x-before.x,actor.global_position.z-before.z).length()<0.004:
 			stuck_time+=physics_delta
@@ -3709,20 +6391,68 @@ func walk_to_position(agent: Dictionary, destination: Vector3, generation: int, 
 			stuck_time=0.0
 			if Vector2(actor.global_position.x-previous_position.x,actor.global_position.z-previous_position.z).length()>0.08:
 				var horizontal:=Vector3(actor.global_position.x-before.x,0.0,actor.global_position.z-before.z)
-				if horizontal.length()>0.01: actor.look_at(actor.global_position+horizontal,Vector3.UP)
+				if horizontal.length()>0.01: agent["facing_direction"]=horizontal.normalized()
 			previous_position=actor.global_position
 		if stuck_time>2.5:
 			nav.target_position=world_destination
 			stuck_time=0.0
-	if generation!=int(agent["generation"]): return false
+	if generation!=int(agent["generation"]):
+		release_motion_slot(agent)
+		return false
 	if frame_count>=1800 or nav.is_target_reachable()==false:
-		nav.avoidance_enabled=false
+		release_motion_slot(agent)
 		agent["mode"]="error"
 		set_activity(agent,"ERROR")
 		show_agent_notification(agent,"No encuentro una ruta libre hasta su destino.",true)
 		return false
-	nav.avoidance_enabled=false
+	var remaining_distance:=Vector2(actor.global_position.x-world_destination.x,actor.global_position.z-world_destination.z).length()
+	if remaining_distance>0.38:
+		print("NAV_SEGMENT_SHORT · %s · target=%s · pos=%s · restante=%.2f · frames=%d" % [str(agent["spec"].get("name","Agente")),str(world_destination),str(actor.global_position),remaining_distance,frame_count])
+		release_motion_slot(agent)
+		agent["mode"]="error"
+		set_activity(agent,"ERROR")
+		show_agent_notification(agent,"La ruta no llega al punto de paso; he detenido el paseo.",true)
+		return false
+	release_motion_slot(agent)
 	if callback.is_valid(): callback.call()
+	return true
+
+func acquire_motion_slot(agent: Dictionary, generation: int) -> bool:
+	while motion_owner_id!="":
+		await get_tree().physics_frame
+		if generation!=int(agent["generation"]) or not bool(agent.get("active",false)):
+			return false
+	motion_owner_id=str(agent["id"])
+	return true
+
+func release_motion_slot(agent: Dictionary) -> void:
+	var agent_id:=str(agent["id"])
+	if motion_owner_id!=agent_id:
+		return
+	(agent["navigation"] as NavigationAgent3D).set_velocity(Vector3.ZERO)
+	motion_owner_id=""
+
+func position_clear_of_other_agents(agent: Dictionary, position: Vector3, minimum_distance: float) -> bool:
+	for other in agents:
+		if other==agent or not bool(other.get("active",false)):
+			continue
+		var other_position: Vector3=other["actor"].global_position
+		if Vector2(position.x-other_position.x,position.z-other_position.z).length()<minimum_distance:
+			return false
+	return true
+
+func movement_segment_is_clear(from_position: Vector3, to_position: Vector3) -> bool:
+	var motion:=Vector2(to_position.x-from_position.x,to_position.z-from_position.z)
+	if motion.length()<0.002: return true
+	var side: Vector3=Vector3(-motion.y,0.0,motion.x).normalized()*0.23
+	var space:=get_world_3d().direct_space_state
+	for side_multiplier in [-1.0,0.0,1.0]:
+		var lateral: Vector3=side*float(side_multiplier)
+		var origin: Vector3=from_position+Vector3(0,0.72,0)+lateral
+		var endpoint: Vector3=to_position+Vector3(0,0.72,0)+lateral
+		var query:=PhysicsRayQueryParameters3D.create(origin,endpoint,2)
+		var hit:=space.intersect_ray(query)
+		if not hit.is_empty(): return false
 	return true
 
 func cancel_motion(agent: Dictionary) -> void:
@@ -3730,7 +6460,8 @@ func cancel_motion(agent: Dictionary) -> void:
 	timer.stop()
 	var nav: NavigationAgent3D=agent.get("navigation")
 	if nav!=null:
-		nav.avoidance_enabled=false
+		nav.set_velocity(Vector3.ZERO)
+		nav.avoidance_enabled=bool(agent.get("active",false))
 	agent["generation"]=int(agent["generation"])+1
 	var tween: Variant=agent["tween"]
 	if tween is Tween and tween.is_running():

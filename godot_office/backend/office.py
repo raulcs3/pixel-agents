@@ -2,7 +2,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html.parser import HTMLParser
 from pathlib import Path
 from threading import Lock, Thread
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from html import unescape
 from urllib.error import HTTPError, URLError
@@ -17,7 +17,9 @@ import os
 import hashlib
 import shutil
 import random
+import tempfile
 from datetime import timezone
+import time
 from uuid import uuid4
 
 
@@ -31,6 +33,8 @@ OUTPUT_DIR = APP_HOME / "outputs" / "scripts"
 WORKSPACE_ROOT = Path(os.environ.get("PIXEL_AGENTS_WORKSPACE", "")).resolve() if os.environ.get("PIXEL_AGENTS_WORKSPACE") else None
 PROJECT_ROOT = WORKSPACE_ROOT if WORKSPACE_ROOT is not None else APP_HOME
 AUTHORIZED_VIDEO_DIR = PROJECT_ROOT / "inputs" / "authorized_videos"
+AUTHORIZED_MUSIC_DIR = PROJECT_ROOT / "inputs" / "authorized_music"
+AUTHORIZED_REFERENCE_DIR = PROJECT_ROOT / "inputs" / "authorized_references"
 CLIP_OUTPUT_DIR = PROJECT_ROOT / "outputs" / "projects"
 MEDIA_TOOLS_DIR = PROJECT_ROOT / "godot_office" / "tools"
 FFMPEG_BIN_DIR = MEDIA_TOOLS_DIR / "media" / "ffmpeg" / "bin"
@@ -46,8 +50,16 @@ CODE_MAX_FILE_BYTES = 160_000
 CHAT_MAX_MESSAGES = 24
 CHAT_HISTORY_PATH = APP_HOME / "chat_history.json"
 AGENT_ROSTER_PATH = APP_HOME / "agents_roster.json"
+AGENT_SETTINGS_PATH = APP_HOME / "agent_settings.json"
+CLIPPER_PROFILES_PATH = APP_HOME / "clipper_profiles.json"
+CLIPPER_AUTOMATIONS_PATH = APP_HOME / "clipper_automations.json"
+CLIPPER_REFERENCES_PATH = APP_HOME / "clipper_references.json"
+AGENT_PROGRESS_PATH = APP_HOME / "agent_progress.json"
 TASK_HISTORY_PATH = APP_HOME / "task_history.json"
 TASK_HISTORY_LIMIT = 500
+CLIPPER_AUTOMATION_LIMIT = 20
+CLIPPER_AUTOMATION_INTERVALS_MINUTES = {15, 60, 360, 1440}
+CLIPPER_AUTOMATION_MAX_PENDING_PER_SCAN = 20
 PUBLISHER_QUEUE_PATH = APP_HOME / "publisher_queue.json"
 PUBLISHER_QUEUE_LIMIT = 250
 RESEARCH_FEEDS = {
@@ -121,8 +133,591 @@ AGENTS = {
     },
 }
 
+CLIPPER_DEFAULT_SETTINGS: dict[str, object] = {
+    "aspect_ratio": "9:16",
+    "resolution": "1080p",
+    "clip_count": 3,
+    "clip_duration_seconds": 30,
+    "languages": ["es"],
+    "output_directory": "",
+    "subtitles_enabled": True,
+    "subtitle_style": "classic",
+    "subtitle_size": "medium",
+    "subtitle_position": "bottom",
+    "export_format": "mp4",
+    "edit_style": "balanced",
+    "edit_pace": "balanced",
+    "reference_style_id": "",
+    "music_file": "",
+    "music_volume": 0.12,
+}
+CLIPPER_SETTING_OPTIONS = {
+    "aspect_ratio": ["9:16", "16:9", "1:1"],
+    "resolution": ["720p", "1080p"],
+    "clip_count": [1, 2, 3],
+    "clip_duration_seconds": [15, 20, 30],
+    "language": ["es", "en"],
+    "subtitles_enabled": [False, True],
+    "export_format": ["mp4", "mov", "mkv"],
+    "edit_style": ["balanced", "hook_first", "spread"],
+    "edit_pace": ["calm", "balanced", "fast", "reference"],
+    "subtitle_style": ["classic", "bold", "boxed"],
+    "subtitle_size": ["small", "medium", "large"],
+    "subtitle_position": ["bottom", "top", "center"],
+}
+CLIPPER_PERSONALITY = "Editor audiovisual cercano y meticuloso: propone momentos claros y explica cómo preparó cada clip."
+CLIPPER_SKILLS = [
+    {"id": "local_import", "name": "Importación local autorizada", "status": "available"},
+    {"id": "speech_transcription", "name": "Transcripción de voz", "status": "available"},
+    {"id": "voice_moment_selection", "name": "Selección de momentos por voz", "status": "available"},
+    {"id": "subtitles_and_translation", "name": "Subtítulos ES/EN", "status": "available"},
+    {"id": "vertical_preview", "name": "Exportación y previsualización MP4", "status": "available"},
+    {"id": "face_tracking", "name": "Seguimiento de caras", "status": "planned"},
+    {"id": "reference_style_analysis", "name": "Análisis local de referencias de estilo", "status": "available"},
+]
+CLIPPER_TALENT_MILESTONES = [
+    {"id": "local_editor", "name": "Editor local", "xp_required": 0, "description": "Importación local, selección de momentos, subtítulos y previsualización; disponible desde el inicio."},
+    {"id": "profile_mastery", "name": "Dominio de perfiles", "xp_required": 100, "description": "Milo suma experiencia usando los perfiles guardados. Los perfiles siguen disponibles desde el inicio."},
+    {"id": "style_curator", "name": "Curador de estilos", "xp_required": 200, "description": "Hito de experiencia asociado al análisis y uso de referencias guardadas."},
+    {"id": "automation_operator", "name": "Operador de automatizaciones", "xp_required": 300, "description": "Hito de experiencia asociado a las reglas locales supervisadas o autónomas."},
+    {"id": "face_tracking", "name": "Seguimiento de caras", "xp_required": None, "description": "Mejora avanzada futura; todavía no está implementada."},
+]
+
+
+def clipper_talent_tree_payload(experience_points: int) -> list[dict[str, object]]:
+    total_xp = max(0, int(experience_points))
+    return [
+        {
+            **milestone,
+            "status": "planned" if milestone["xp_required"] is None else ("mastered" if total_xp >= int(milestone["xp_required"]) else "in_progress"),
+        }
+        for milestone in CLIPPER_TALENT_MILESTONES
+    ]
+
+clipper_references: list[dict[str, object]] = []
+clipper_references_load_error = ""
+
+
+def persist_clipper_references() -> bool:
+    try:
+        CLIPPER_REFERENCES_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = CLIPPER_REFERENCES_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"schema_version": 1, "references": clipper_references}, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(CLIPPER_REFERENCES_PATH)
+        return True
+    except OSError:
+        return False
+
+
+def load_clipper_references() -> None:
+    global clipper_references, clipper_references_load_error
+    clipper_references_load_error = ""
+    if not CLIPPER_REFERENCES_PATH.exists():
+        clipper_references = []
+        return
+    try:
+        saved = json.loads(CLIPPER_REFERENCES_PATH.read_text(encoding="utf-8"))
+        items = saved.get("references") if isinstance(saved, dict) and saved.get("schema_version") == 1 else None
+        if not isinstance(items, list) or len(items) > 50:
+            raise ValueError("La lista de estilos guardados no tiene un formato compatible.")
+        validated: list[dict[str, object]] = []
+        ids: set[str] = set()
+        names: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("Hay un estilo con estructura no válida.")
+            ref_id, name, filename = item.get("id"), item.get("name"), item.get("filename")
+            if not isinstance(ref_id, str) or not re.fullmatch(r"ref-[a-f0-9]{12}", ref_id):
+                raise ValueError("Un estilo tiene un identificador no válido.")
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
+                raise ValueError("Cada estilo necesita un nombre de 1 a 60 caracteres.")
+            if not isinstance(filename, str) or Path(filename).name != filename or Path(filename).suffix.lower() not in VIDEO_EXTENSIONS:
+                raise ValueError("Una referencia no apunta a un vídeo local válido.")
+            if ref_id in ids or name.strip().casefold() in names:
+                raise ValueError("Los nombres e identificadores de estilo deben ser únicos.")
+            instructions = str(item.get("instructions", ""))[:2000]
+            analysis = item.get("analysis", {})
+            if not isinstance(analysis, dict) or analysis.get("schema_version") != 1:
+                raise ValueError("Un análisis guardado tiene una versión incompatible.")
+            recommendations = analysis.get("recommendations")
+            if not isinstance(recommendations, dict) or recommendations.get("edit_pace") not in {"calm", "balanced", "fast"}:
+                raise ValueError("El ritmo recomendado de un estilo no es válido.")
+            validated.append({"id": ref_id, "name": name.strip(), "filename": filename, "instructions": instructions, "analysis": analysis, "created_at": str(item.get("created_at", ""))})
+            ids.add(ref_id)
+            names.add(name.strip().casefold())
+        clipper_references = validated
+    except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        clipper_references = []
+        clipper_references_load_error = f"No se pudieron cargar los estilos de referencia: {exc}. El archivo se conservará sin cambios."
+
+
+def validate_reference_style_binding(settings: dict[str, object]) -> None:
+    reference_id = str(settings.get("reference_style_id", ""))
+    if reference_id and not any(item.get("id") == reference_id for item in clipper_references):
+        raise ValueError("La referencia de estilo seleccionada no existe o no se pudo cargar.")
+
+
+def apply_clipper_reference_action(body: dict[str, object]) -> dict[str, object]:
+    global clipper_references
+    if clipper_references_load_error:
+        raise ValueError(clipper_references_load_error)
+    action = body.get("action")
+    references = list(clipper_references)
+    reference_id = str(body.get("id", ""))
+    if action == "analyze":
+        filename = str(body.get("filename", "")).strip()
+        name = str(body.get("name", "")).strip()
+        instructions = str(body.get("instructions", "")).strip()
+        if not 1 <= len(name) <= 60 or len(instructions) > 2000:
+            raise ValueError("Escribe un nombre de hasta 60 caracteres e instrucciones de hasta 2000.")
+        if any(item["name"].casefold() == name.casefold() for item in references):
+            raise ValueError("Ya existe un estilo con ese nombre.")
+        analysis = analyze_clipper_reference(filename)
+        reference_id = f"ref-{uuid4().hex[:12]}"
+        references.append({"id": reference_id, "name": name, "filename": filename, "instructions": instructions, "analysis": analysis, "created_at": datetime.now(timezone.utc).isoformat()})
+        result_id = reference_id
+    elif action == "update":
+        index = next((i for i, item in enumerate(references) if item["id"] == reference_id), -1)
+        if index < 0:
+            raise ValueError("No encuentro el estilo seleccionado.")
+        name = str(body.get("name", references[index]["name"])).strip()
+        instructions = str(body.get("instructions", references[index]["instructions"])).strip()
+        if not 1 <= len(name) <= 60 or len(instructions) > 2000 or any(item["id"] != reference_id and item["name"].casefold() == name.casefold() for item in references):
+            raise ValueError("El nombre debe ser único y las instrucciones no pueden superar 2000 caracteres.")
+        references[index] = {**references[index], "name": name, "instructions": instructions}
+        result_id = reference_id
+    elif action == "delete":
+        target = next((item for item in references if item["id"] == reference_id), None)
+        if target is None:
+            raise ValueError("No encuentro el estilo seleccionado.")
+        linked_profiles = [str(item["name"]) for item in clipper_profiles["profiles"] if item["settings"].get("reference_style_id") == reference_id]
+        if linked_profiles:
+            raise ValueError("Desvincula este estilo de los perfiles: " + ", ".join(linked_profiles))
+        references = [item for item in references if item["id"] != reference_id]
+        result_id = ""
+    else:
+        raise ValueError("Acción de referencia no válida.")
+    previous = clipper_references
+    clipper_references = references
+    if not persist_clipper_references():
+        clipper_references = previous
+        raise OSError("No se pudieron guardar los estilos de referencia localmente.")
+    if action == "delete":
+        try:
+            (AUTHORIZED_REFERENCE_DIR / str(target["filename"])).unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {"references": clipper_references, "selected_reference_id": result_id}
+
+
+def analyze_clipper_reference(filename: str) -> dict[str, object]:
+    if Path(filename).name != filename or Path(filename).suffix.lower() not in VIDEO_EXTENSIONS:
+        raise ValueError("Selecciona un vídeo de referencia local válido.")
+    root = AUTHORIZED_REFERENCE_DIR.resolve()
+    source = (AUTHORIZED_REFERENCE_DIR / filename).resolve(strict=True)
+    if source.parent != root or not source.is_file() or source.stat().st_size > 1_000_000_000:
+        raise ValueError("La referencia debe estar en inputs/authorized_references y pesar menos de 1 GB.")
+    ffprobe = FFMPEG_BIN_DIR / "ffprobe.exe"
+    ffmpeg = FFMPEG_BIN_DIR / "ffmpeg.exe"
+    if not ffprobe.is_file() or not ffmpeg.is_file() or not CLIPPER_PYTHON.is_file() or not WHISPER_HELPER.is_file():
+        raise FileNotFoundError("Faltan FFmpeg o Faster-Whisper para analizar referencias.")
+    probe = _run_media_command([
+        str(ffprobe), "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate",
+        "-of", "json", str(source),
+    ], timeout=30)
+    if probe.returncode != 0:
+        raise ValueError(probe.stderr.strip() or "FFprobe no pudo leer el vídeo de referencia.")
+    metadata = json.loads(probe.stdout)
+    streams = metadata.get("streams", [])
+    video_stream = next((item for item in streams if item.get("codec_type") == "video"), None)
+    if not video_stream:
+        raise ValueError("La referencia no contiene una pista de vídeo.")
+    duration = float(metadata.get("format", {}).get("duration", 0))
+    if duration < 1 or duration > 600:
+        raise ValueError("Para analizar estilos, la referencia debe durar entre 1 segundo y 10 minutos.")
+    width, height = int(video_stream.get("width", 0)), int(video_stream.get("height", 0))
+    fps_raw = str(video_stream.get("avg_frame_rate", "0/1"))
+    try:
+        fps_num, fps_den = (float(value) for value in fps_raw.split("/", 1))
+        fps = round(fps_num / fps_den, 3) if fps_den else 0.0
+    except (ValueError, ZeroDivisionError):
+        fps = 0.0
+
+    cuts: list[float] = []
+    scene_scan = _run_media_command([
+        str(ffmpeg), "-hide_banner", "-loglevel", "info", "-i", str(source),
+        "-vf", "scale=320:-2,scdet=threshold=10,metadata=print", "-an", "-f", "null", os.devnull,
+    ], timeout=900)
+    if scene_scan.returncode != 0:
+        raise ValueError(scene_scan.stderr.strip() or "FFmpeg no pudo medir los cambios de plano.")
+    current_time = 0.0
+    for line in scene_scan.stderr.splitlines():
+        time_match = re.search(r"pts_time:([0-9.]+)", line)
+        score_match = re.search(r"lavfi\.scd\.score=([0-9.]+)", line)
+        if time_match:
+            current_time = float(time_match.group(1))
+        if score_match and float(score_match.group(1)) >= 10.0 and current_time > 0:
+            cuts.append(round(current_time, 3))
+
+    has_audio = any(item.get("codec_type") == "audio" for item in streams)
+    silence_seconds = 0.0
+    word_count = 0
+    language = "unknown"
+    transcript_text = ""
+    transcription_warning = ""
+    if has_audio:
+        audio_scan = _run_media_command([
+            str(ffmpeg), "-hide_banner", "-i", str(source), "-af", "silencedetect=noise=-35dB:d=0.25",
+            "-f", "null", os.devnull,
+        ], timeout=900)
+        if audio_scan.returncode == 0:
+            silence_start: float | None = None
+            for line in audio_scan.stderr.splitlines():
+                start_match = re.search(r"silence_start:\s*([0-9.]+)", line)
+                end_match = re.search(r"silence_end:\s*([0-9.]+)", line)
+                if start_match:
+                    silence_start = float(start_match.group(1))
+                elif end_match and silence_start is not None:
+                    silence_seconds += max(0.0, float(end_match.group(1)) - silence_start)
+                    silence_start = None
+            if silence_start is not None:
+                silence_seconds += max(0.0, duration - silence_start)
+        with tempfile.TemporaryDirectory(prefix="clipper-reference-") as temporary:
+            transcript_path = Path(temporary) / "transcript.json"
+            transcribed = _run_media_command([
+                str(CLIPPER_PYTHON), str(WHISPER_HELPER), str(source), str(transcript_path),
+                "--model", "small", "--language", "auto", "--model-cache", str(WHISPER_MODEL_CACHE),
+            ], timeout=1800)
+            if transcribed.returncode == 0 and transcript_path.is_file():
+                transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+                language = str(transcript.get("language", "unknown"))
+                segments = transcript.get("segments", [])
+                transcript_text = " ".join(str(segment.get("text", "")).strip() for segment in segments)
+                word_count = len(re.findall(r"\b[\w']+\b", transcript_text))
+            else:
+                transcription_warning = "No se pudo transcribir el audio; se guardaron las medidas visuales y de silencio."
+    cut_rate = round(len(cuts) * 60.0 / duration, 2)
+    active_audio_seconds = max(1.0, duration - silence_seconds) if has_audio else duration
+    speech_wpm = round(word_count * 60.0 / active_audio_seconds, 2) if word_count else None
+    pace_basis = max(cut_rate, (speech_wpm or 0.0) / 8.0)
+    suggested_pace = "fast" if pace_basis >= 18 else "calm" if pace_basis <= 7 else "balanced"
+    narrative_summary = ""
+    narrative_source = ""
+    if transcript_text:
+        try:
+            narrative_summary = call_ollama_messages(
+                "presenter",
+                [{"role": "user", "content": (
+                    "Resume en español la estructura narrativa del texto transcrito en un máximo de dos frases. "
+                    "Indica si hay gancho, desarrollo y cierre solo cuando el texto lo respalde. No describas imágenes, "
+                    "transiciones, música ni rasgos visuales. Texto transcrito:\n" + transcript_text[:7000]
+                )}],
+                system_override="Analizas una transcripción de vídeo, no imágenes. Limítate a lo que aparece literalmente en el texto y señala incertidumbre.",
+                num_predict=220,
+            )
+            narrative_source = "Inferencia local basada solo en la transcripción; no es una observación visual."
+        except (HTTPError, URLError, TimeoutError, KeyError, json.JSONDecodeError, OSError):
+            narrative_summary = ""
+    return {
+        "schema_version": 1,
+        "duration_seconds": round(duration, 3), "width": width, "height": height, "fps": fps,
+        "aspect_ratio": f"{width}:{height}" if width and height else "unknown",
+        "scene_change_count": len(cuts), "scene_change_times_seconds": cuts[:100],
+        "cuts_per_minute": cut_rate, "average_shot_seconds": round(duration / (len(cuts) + 1), 2),
+        "audio_present": has_audio, "silence_ratio": round(min(1.0, silence_seconds / duration), 3) if has_audio else None,
+        "transcript_language": language, "speech_word_count": word_count, "speech_words_per_minute": speech_wpm,
+        "narrative_summary": narrative_summary, "narrative_summary_source": narrative_source,
+        "recommendations": {"edit_pace": suggested_pace, "basis": "cambios de plano por minuto y palabras por minuto de audio activo"},
+        "transcription_warning": transcription_warning,
+        "not_analyzed": ["tipografía y estilo exacto de subtítulos", "tipo de transición", "efectos visuales", "movimiento de cámara o zoom", "género musical"],
+        "analysis_method": "FFprobe + FFmpeg scdet/silencedetect + Faster-Whisper; Ollama local opcional para resumen narrativo de la transcripción.",
+    }
+
+def default_clipper_profiles(base_settings: dict[str, object] | None = None) -> dict[str, object]:
+    templates = [
+        ("tiktok", "TikTok", {"aspect_ratio": "9:16", "clip_duration_seconds": 20, "subtitle_style": "bold", "subtitle_size": "large", "edit_style": "hook_first", "edit_pace": "fast"}),
+        ("youtube_shorts", "YouTube Shorts", {"aspect_ratio": "9:16", "clip_duration_seconds": 30, "subtitle_style": "classic", "subtitle_size": "large", "edit_style": "hook_first", "edit_pace": "fast"}),
+        ("instagram_reels", "Instagram Reels", {"aspect_ratio": "9:16", "clip_duration_seconds": 30, "subtitle_style": "boxed", "subtitle_size": "medium", "edit_style": "spread", "edit_pace": "balanced"}),
+    ]
+    profiles = []
+    for profile_id, name, overrides in templates:
+        settings = dict(base_settings if base_settings is not None else CLIPPER_DEFAULT_SETTINGS)
+        settings.update(overrides)
+        profiles.append({"id": profile_id, "name": name, "built_in": True, "settings": settings})
+    return {"profiles": profiles, "default_profile_id": "tiktok"}
+
+
+clipper_profiles: dict[str, object] = default_clipper_profiles()
+clipper_profiles_load_error = ""
+
+
+def persist_clipper_profiles() -> bool:
+    try:
+        CLIPPER_PROFILES_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = CLIPPER_PROFILES_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"schema_version": 1, **clipper_profiles}, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(CLIPPER_PROFILES_PATH)
+        return True
+    except OSError:
+        return False
+
+
+def load_clipper_profiles() -> None:
+    global clipper_profiles, clipper_profiles_load_error
+    defaults = default_clipper_profiles(agent_settings.get("presenter", CLIPPER_DEFAULT_SETTINGS))
+    clipper_profiles_load_error = ""
+    if not CLIPPER_PROFILES_PATH.exists():
+        clipper_profiles = defaults
+        return
+    try:
+        saved = json.loads(CLIPPER_PROFILES_PATH.read_text(encoding="utf-8"))
+        items = saved.get("profiles") if isinstance(saved, dict) and saved.get("schema_version") == 1 else None
+        if not isinstance(items, list) or not 3 <= len(items) <= 20:
+            raise ValueError("La lista guardada no tiene un formato compatible.")
+        validated = []
+        ids: set[str] = set()
+        names: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("Hay un perfil con estructura no válida.")
+            profile_id = item.get("id")
+            name = item.get("name")
+            if not isinstance(profile_id, str) or not re.fullmatch(r"[a-z0-9_-]{1,48}", profile_id):
+                raise ValueError("Un perfil tiene un identificador no válido.")
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
+                raise ValueError("Cada perfil debe tener un nombre de 1 a 40 caracteres.")
+            if profile_id in ids or name.strip().casefold() in names:
+                raise ValueError("Los identificadores y nombres de perfil deben ser únicos.")
+            settings = validate_agent_settings("presenter", item.get("settings", {}))
+            validate_reference_style_binding(settings)
+            is_builtin = profile_id in {"tiktok", "youtube_shorts", "instagram_reels"}
+            if bool(item.get("built_in", False)) != is_builtin:
+                raise ValueError("No se puede modificar el tipo de un perfil predeterminado.")
+            ids.add(profile_id)
+            names.add(name.strip().casefold())
+            validated.append({"id": profile_id, "name": name.strip(), "built_in": is_builtin, "settings": settings})
+        default_id = saved.get("default_profile_id")
+        if default_id not in ids:
+            raise ValueError("El perfil predeterminado no existe.")
+        builtin_ids = {item["id"] for item in validated if item["built_in"]}
+        if builtin_ids != {"tiktok", "youtube_shorts", "instagram_reels"}:
+            raise ValueError("No se pueden eliminar los tres perfiles iniciales.")
+        clipper_profiles = {"profiles": validated, "default_profile_id": default_id}
+    except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        clipper_profiles = defaults
+        clipper_profiles_load_error = f"No se pudieron cargar los perfiles guardados: {exc}. El archivo se conservará sin cambios."
+
+
+def default_agent_settings() -> dict[str, dict[str, object]]:
+    return {agent_id: (dict(CLIPPER_DEFAULT_SETTINGS) if agent_id == "presenter" else {}) for agent_id in AGENTS}
+
+
+agent_settings: dict[str, dict[str, object]] = default_agent_settings()
+agent_settings_load_error = ""
+
+
+def persist_agent_settings() -> bool:
+    try:
+        AGENT_SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = AGENT_SETTINGS_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"schema_version": 1, "agents": agent_settings}, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(AGENT_SETTINGS_PATH)
+        return True
+    except OSError:
+        return False
+
+
+def load_agent_settings() -> None:
+    global agent_settings, agent_settings_load_error
+    saved_settings = default_agent_settings()
+    agent_settings_load_error = ""
+    if not AGENT_SETTINGS_PATH.exists():
+        agent_settings = saved_settings
+        return
+    try:
+        saved = json.loads(AGENT_SETTINGS_PATH.read_text(encoding="utf-8"))
+        if isinstance(saved, dict) and saved.get("schema_version") == 1 and isinstance(saved.get("agents"), dict):
+            for agent_id, values in saved["agents"].items():
+                if agent_id in saved_settings and isinstance(values, dict):
+                    try:
+                        saved_settings[agent_id] = validate_agent_settings(agent_id, values)
+                    except ValueError as exc:
+                        agent_settings_load_error = f"Los ajustes guardados para {agent_id} no son válidos: {exc}"
+                        break
+        else:
+            agent_settings_load_error = "La versión de los ajustes guardados no es compatible; el archivo se conservará sin cambios."
+    except (OSError, json.JSONDecodeError):
+        agent_settings_load_error = "No se pudieron leer los ajustes guardados; el archivo se conservará sin cambios."
+    agent_settings = saved_settings
+
+
+def validate_agent_settings(agent_id: str, values: dict[str, object]) -> dict[str, object]:
+    if agent_id != "presenter":
+        if values:
+            raise ValueError("Este agente todavía no expone ajustes personalizados.")
+        return {}
+    settings = dict(agent_settings.get(agent_id, CLIPPER_DEFAULT_SETTINGS))
+    for key in ("aspect_ratio", "resolution", "subtitle_style", "subtitle_size", "subtitle_position", "export_format", "edit_style", "edit_pace"):
+        if key in values:
+            value = values[key]
+            if not isinstance(value, str) or value not in CLIPPER_SETTING_OPTIONS[key]:
+                raise ValueError(f"Opción no válida para {key}.")
+            settings[key] = value
+    if "clip_duration_seconds" in values:
+        value = values["clip_duration_seconds"]
+        if isinstance(value, bool) or not isinstance(value, int) or value not in CLIPPER_SETTING_OPTIONS["clip_duration_seconds"]:
+            raise ValueError("La duración debe ser 15, 20 o 30 segundos.")
+        settings["clip_duration_seconds"] = value
+    if "clip_count" in values:
+        value = values["clip_count"]
+        if isinstance(value, bool) or not isinstance(value, int) or value not in CLIPPER_SETTING_OPTIONS["clip_count"]:
+            raise ValueError("El número de clips debe estar entre 1 y 3.")
+        settings["clip_count"] = value
+    if "languages" in values:
+        value = values["languages"]
+        subtitles_enabled = values.get("subtitles_enabled", settings.get("subtitles_enabled", True))
+        if not isinstance(value, list) or len(value) > 2 or (not value and subtitles_enabled) or any(item not in CLIPPER_SETTING_OPTIONS["language"] for item in value):
+            raise ValueError("Elige español, inglés o ambos idiomas.")
+        settings["languages"] = list(dict.fromkeys(value))
+    if "subtitles_enabled" in values:
+        value = values["subtitles_enabled"]
+        if not isinstance(value, bool):
+            raise ValueError("subtitles_enabled debe ser verdadero o falso.")
+        settings["subtitles_enabled"] = value
+    if "output_directory" in values:
+        value = values["output_directory"]
+        if not isinstance(value, str) or (value and not Path(value).expanduser().is_absolute()):
+            raise ValueError("La carpeta de salida debe ser una ruta local absoluta.")
+        settings["output_directory"] = value
+    if "music_file" in values:
+        value = values["music_file"]
+        if not isinstance(value, str) or (value and (Path(value).name != value or Path(value).suffix.lower() not in {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"})):
+            raise ValueError("Selecciona una pista de audio local válida.")
+        settings["music_file"] = value
+    if "music_volume" in values:
+        value = values["music_volume"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 0.5:
+            raise ValueError("El volumen de música debe estar entre 0 y 0,5.")
+        settings["music_volume"] = float(value)
+    if "reference_style_id" in values:
+        value = values["reference_style_id"]
+        if not isinstance(value, str) or (value and not re.fullmatch(r"ref-[a-f0-9]{12}", value)):
+            raise ValueError("La referencia de estilo seleccionada no es válida.")
+        settings["reference_style_id"] = value
+    return settings
+
+
+load_agent_settings()
+load_clipper_references()
+load_clipper_profiles()
+
+
+def apply_clipper_profile_action(body: dict[str, object]) -> dict[str, object]:
+    global clipper_profiles
+    action = body.get("action")
+    current = clipper_profiles
+    profiles = list(current["profiles"])
+    profile_id = str(body.get("id", ""))
+    if action == "set_default":
+        if not any(item["id"] == profile_id for item in profiles):
+            raise ValueError("Selecciona un perfil existente.")
+        updated = {"profiles": profiles, "default_profile_id": profile_id}
+        selected_id = profile_id
+    elif action == "save":
+        index = next((i for i, item in enumerate(profiles) if item["id"] == profile_id), -1)
+        if index < 0:
+            raise ValueError("El perfil seleccionado ya no existe.")
+        name = str(body.get("name", profiles[index]["name"])).strip()
+        settings = body.get("settings")
+        if not 1 <= len(name) <= 40 or any(item["id"] != profile_id and item["name"].casefold() == name.casefold() for item in profiles):
+            raise ValueError("El nombre debe ser único y tener entre 1 y 40 caracteres.")
+        if not isinstance(settings, dict):
+            raise ValueError("Envía los ajustes completos del perfil.")
+        validated_settings = validate_agent_settings("presenter", settings)
+        validate_reference_style_binding(validated_settings)
+        profiles[index] = {**profiles[index], "name": name, "settings": validated_settings}
+        updated = {"profiles": profiles, "default_profile_id": current["default_profile_id"]}
+        selected_id = profile_id
+    elif action in {"create", "duplicate"}:
+        if len(profiles) >= 20:
+            raise ValueError("Has alcanzado el límite local de 20 perfiles.")
+        name = str(body.get("name", "")).strip()
+        if not 1 <= len(name) <= 40 or any(item["name"].casefold() == name.casefold() for item in profiles):
+            raise ValueError("El nombre debe ser único y tener entre 1 y 40 caracteres.")
+        if action == "duplicate":
+            source = next((item for item in profiles if item["id"] == profile_id), None)
+            if source is None:
+                raise ValueError("No encuentro el perfil que quieres duplicar.")
+            settings = dict(source["settings"])
+        else:
+            values = body.get("settings", agent_settings["presenter"])
+            if not isinstance(values, dict):
+                raise ValueError("Los ajustes del nuevo perfil no son válidos.")
+            settings = validate_agent_settings("presenter", values)
+            validate_reference_style_binding(settings)
+        new_id = f"custom-{uuid4().hex[:12]}"
+        profiles.append({"id": new_id, "name": name, "built_in": False, "settings": settings})
+        updated = {"profiles": profiles, "default_profile_id": current["default_profile_id"]}
+        selected_id = new_id
+    elif action == "delete":
+        target = next((item for item in profiles if item["id"] == profile_id), None)
+        if target is None:
+            raise ValueError("El perfil seleccionado ya no existe.")
+        if target["built_in"]:
+            raise ValueError("Los tres perfiles iniciales no se pueden eliminar.")
+        if any(item.get("profile_id") == profile_id for item in globals().get("clipper_automations", [])):
+            raise ValueError("Elimina primero las automatizaciones que usan este perfil.")
+        profiles = [item for item in profiles if item["id"] != profile_id]
+        default_id = current["default_profile_id"] if current["default_profile_id"] != profile_id else "tiktok"
+        updated = {"profiles": profiles, "default_profile_id": default_id}
+        selected_id = default_id
+    else:
+        raise ValueError("Acción de perfil no válida.")
+    clipper_profiles = updated
+    if not persist_clipper_profiles():
+        clipper_profiles = current
+        raise OSError("No se pudieron guardar los perfiles en el equipo.")
+    return {"profiles": clipper_profiles["profiles"], "default_profile_id": clipper_profiles["default_profile_id"], "selected_profile_id": selected_id}
+
+AGENT_EXPERIENCE_PER_CLIPPER_JOB = 20
+AGENT_EXPERIENCE_PER_LEVEL = 100
+agent_progress: dict[str, dict[str, int]] = {agent_id: {"experience_points": 0} for agent_id in AGENTS}
+
+
+def persist_agent_progress() -> bool:
+    try:
+        AGENT_PROGRESS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = AGENT_PROGRESS_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"schema_version": 1, "agents": agent_progress}, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(AGENT_PROGRESS_PATH)
+        return True
+    except OSError:
+        return False
+
+
+def load_agent_progress() -> None:
+    global agent_progress
+    loaded = {agent_id: {"experience_points": 0} for agent_id in AGENTS}
+    try:
+        saved = json.loads(AGENT_PROGRESS_PATH.read_text(encoding="utf-8"))
+        if isinstance(saved, dict) and saved.get("schema_version") == 1 and isinstance(saved.get("agents"), dict):
+            for agent_id, values in saved["agents"].items():
+                if agent_id in loaded and isinstance(values, dict):
+                    try:
+                        loaded[agent_id]["experience_points"] = max(0, int(values.get("experience_points", 0)))
+                    except (TypeError, ValueError):
+                        continue
+    except (OSError, json.JSONDecodeError):
+        pass
+    agent_progress = loaded
+
+
+load_agent_progress()
+
 state_lock = Lock()
 chat_history: dict[str, list[dict[str, str]]] = {agent_id: [] for agent_id in AGENTS}
+chat_sessions: dict[str, list[dict[str, object]]] = {agent_id: [] for agent_id in AGENTS}
+active_chat_session_ids: dict[str, str] = {}
 state = {
     "agent_id": "bitcoin",
     "selected_agent": "bitcoin",
@@ -433,9 +1028,16 @@ def call_ollama(agent_id: str, task: str) -> str:
 
 def persist_chat_history() -> None:
     try:
+        for agent_id in AGENTS:
+            active_id = active_chat_session_ids.get(agent_id, "")
+            active_session = next((item for item in chat_sessions.get(agent_id, []) if item.get("id") == active_id), None)
+            if active_session is not None:
+                active_session["messages"] = list(chat_history.get(agent_id, []))[-CHAT_MAX_MESSAGES:]
+                active_session["updated_at"] = datetime.now(timezone.utc).isoformat()
         CHAT_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
         temporary = CHAT_HISTORY_PATH.with_suffix(".tmp")
-        temporary.write_text(json.dumps(chat_history, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload = {"schema_version": 2, "active_session_ids": active_chat_session_ids, "sessions": chat_sessions}
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(CHAT_HISTORY_PATH)
     except OSError:
         # El fallo de persistencia no debe impedir que el agente responda.
@@ -443,26 +1045,113 @@ def persist_chat_history() -> None:
 
 
 def load_chat_history() -> None:
-    global chat_history
+    global chat_history, chat_sessions, active_chat_session_ids
+    chat_sessions = {agent_id: [] for agent_id in AGENTS}
+    active_chat_session_ids = {}
+    chat_history = {agent_id: [] for agent_id in AGENTS}
     try:
         saved = json.loads(CHAT_HISTORY_PATH.read_text(encoding="utf-8"))
         if isinstance(saved, dict):
-            for agent_id in AGENTS:
-                messages = saved.get(agent_id, [])
-                if isinstance(messages, list):
-                    valid = [
-                        {"role": item["role"], "content": item["content"]}
-                        for item in messages
-                        if isinstance(item, dict)
-                        and item.get("role") in {"user", "assistant"}
-                        and isinstance(item.get("content"), str)
-                    ]
-                    chat_history[agent_id] = valid[-CHAT_MAX_MESSAGES:]
+            if saved.get("schema_version") == 2 and isinstance(saved.get("sessions"), dict):
+                for agent_id in AGENTS:
+                    saved_sessions = saved["sessions"].get(agent_id, [])
+                    if not isinstance(saved_sessions, list):
+                        continue
+                    for item in saved_sessions:
+                        if not isinstance(item, dict) or not isinstance(item.get("messages", []), list):
+                            continue
+                        valid = [
+                            {"role": message["role"], "content": message["content"]}
+                            for message in item["messages"]
+                            if isinstance(message, dict)
+                            and message.get("role") in {"user", "assistant"}
+                            and isinstance(message.get("content"), str)
+                        ][-CHAT_MAX_MESSAGES:]
+                        chat_sessions[agent_id].append({
+                            "id": str(item.get("id") or uuid4()),
+                            "title": str(item.get("title") or "Conversación"),
+                            "created_at": str(item.get("created_at") or ""),
+                            "updated_at": str(item.get("updated_at") or ""),
+                            "messages": valid,
+                        })
+                    saved_active = saved.get("active_session_ids", {})
+                    requested_active = str(saved_active.get(agent_id, "")) if isinstance(saved_active, dict) else ""
+                    if not any(item["id"] == requested_active for item in chat_sessions[agent_id]):
+                        requested_active = str(chat_sessions[agent_id][-1]["id"]) if chat_sessions[agent_id] else ""
+                    if not requested_active:
+                        now = datetime.now(timezone.utc).isoformat()
+                        requested_active = "main-" + agent_id
+                        chat_sessions[agent_id].append({"id": requested_active, "title": "Conversación principal", "created_at": now, "updated_at": now, "messages": []})
+                    active_chat_session_ids[agent_id] = requested_active
+                    active = next(item for item in chat_sessions[agent_id] if item["id"] == requested_active)
+                    chat_history[agent_id] = list(active["messages"])
+            else:
+                # Migra el formato anterior, que guardaba una lista por agente.
+                for agent_id in AGENTS:
+                    messages = saved.get(agent_id, [])
+                    valid: list[dict[str, str]] = []
+                    if isinstance(messages, list):
+                        valid = [
+                            {"role": item["role"], "content": item["content"]}
+                            for item in messages
+                            if isinstance(item, dict)
+                            and item.get("role") in {"user", "assistant"}
+                            and isinstance(item.get("content"), str)
+                        ]
+                    now = datetime.now(timezone.utc).isoformat()
+                    session_id = "main-" + agent_id
+                    chat_sessions[agent_id] = [{"id": session_id, "title": "Conversación principal", "created_at": now, "updated_at": now, "messages": valid[-CHAT_MAX_MESSAGES:]}]
+                    active_chat_session_ids[agent_id] = session_id
+                    chat_history[agent_id] = list(valid[-CHAT_MAX_MESSAGES:])
+        for agent_id in AGENTS:
+            if not chat_sessions[agent_id]:
+                now = datetime.now(timezone.utc).isoformat()
+                session_id = "main-" + agent_id
+                chat_sessions[agent_id] = [{"id": session_id, "title": "Conversación principal", "created_at": now, "updated_at": now, "messages": []}]
+                active_chat_session_ids[agent_id] = session_id
     except (OSError, json.JSONDecodeError):
-        pass
+        for agent_id in AGENTS:
+            now = datetime.now(timezone.utc).isoformat()
+            session_id = "main-" + agent_id
+            chat_sessions[agent_id] = [{"id": session_id, "title": "Conversación principal", "created_at": now, "updated_at": now, "messages": []}]
+            active_chat_session_ids[agent_id] = session_id
 
 
 load_chat_history()
+
+
+def chat_session_messages(agent_id: str, session_id: str) -> list[dict[str, str]]:
+    session = next((item for item in chat_sessions.get(agent_id, []) if item.get("id") == session_id), None)
+    return session.get("messages", []) if session is not None else chat_history.get(agent_id, [])
+
+
+def append_chat_session_message(agent_id: str, session_id: str, message: dict[str, str]) -> None:
+    session = next((item for item in chat_sessions.get(agent_id, []) if item.get("id") == session_id), None)
+    if session is None:
+        return
+    messages = session.setdefault("messages", [])
+    messages.append(message)
+    session["messages"] = messages[-CHAT_MAX_MESSAGES:]
+    session["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if active_chat_session_ids.get(agent_id) == session_id:
+        chat_history[agent_id] = list(session["messages"])
+
+
+def create_chat_session(agent_id: str, title: str | None = None) -> str:
+    now = datetime.now(timezone.utc).isoformat()
+    sessions = chat_sessions.setdefault(agent_id, [])
+    session_id = str(uuid4())
+    sessions.append({
+        "id": session_id,
+        "title": (title or f"Sesión {len(sessions) + 1}")[:80],
+        "created_at": now,
+        "updated_at": now,
+        "messages": [],
+    })
+    active_chat_session_ids[agent_id] = session_id
+    chat_history[agent_id] = []
+    persist_chat_history()
+    return session_id
 
 
 task_history: list[dict[str, object]] = []
@@ -519,17 +1208,197 @@ def finish_task_record(task_id: str, *, result: str = "", error: str = "", files
         for record in reversed(task_history):
             if record.get("id") != task_id:
                 continue
+            if record.get("state") in {"Completado", "Error"}:
+                return
             record["state"] = "Error" if error else "Completado"
             record["finished_at"] = now
             record["result"] = result
             record["files"] = files or []
             record["errors"] = ([error] if error else [])
             record["messages"].append({"type": "task.failed" if error else "task.completed", "at": now, "agent_id": record["agent_id"]})
+            if not error and record.get("agent_id") == "presenter" and str(record.get("task", "")).startswith("Clipper:"):
+                progress = agent_progress.setdefault("presenter", {"experience_points": 0})
+                progress["experience_points"] = max(0, int(progress.get("experience_points", 0))) + AGENT_EXPERIENCE_PER_CLIPPER_JOB
+                record["messages"].append({
+                    "type": "agent.experience.awarded", "at": now, "agent_id": "presenter",
+                    "payload": {"experience_points": AGENT_EXPERIENCE_PER_CLIPPER_JOB, "total": progress["experience_points"]},
+                })
+                persist_agent_progress()
             persist_task_history()
             return
 
 
 load_task_history()
+
+
+clipper_automations: list[dict[str, object]] = []
+clipper_automations_load_error = ""
+clipper_automation_lock = Lock()
+
+
+def _automation_directory_fingerprints(directory: Path) -> list[str]:
+    fingerprints: list[str] = []
+    root = directory.resolve(strict=True)
+    for path in root.iterdir():
+        try:
+            resolved = path.resolve(strict=True)
+            if resolved.parent != root or not resolved.is_file() or resolved.suffix.lower() not in VIDEO_EXTENSIONS:
+                continue
+            stat = resolved.stat()
+            if stat.st_size <= MAX_VIDEO_SIZE_BYTES:
+                fingerprints.append(f"{resolved.name}|{stat.st_size}|{stat.st_mtime_ns}")
+        except OSError:
+            continue
+    return fingerprints
+
+
+def _validate_clipper_automation(values: dict[str, object], *, existing: dict[str, object] | None = None, allow_missing_source: bool = False) -> dict[str, object]:
+    name = str(values.get("name", existing.get("name", "") if existing else "")).strip()
+    if not 1 <= len(name) <= 60:
+        raise ValueError("El nombre de la automatización debe tener entre 1 y 60 caracteres.")
+    source_raw = str(values.get("source_directory", existing.get("source_directory", "") if existing else "")).strip()
+    source_path = Path(source_raw).expanduser()
+    if not source_path.is_absolute() or (not allow_missing_source and not source_path.is_dir()):
+        raise ValueError("Selecciona una carpeta de origen local que exista.")
+    source = source_path.resolve(strict=not allow_missing_source)
+    destination_raw = str(values.get("destination_directory", existing.get("destination_directory", "") if existing else "")).strip()
+    destination_path = Path(destination_raw).expanduser()
+    if not destination_path.is_absolute():
+        raise ValueError("Selecciona una carpeta de destino local con ruta absoluta.")
+    destination = destination_path.resolve(strict=False)
+    profile_id = str(values.get("profile_id", existing.get("profile_id", "") if existing else "")).strip()
+    profile = next((item for item in clipper_profiles["profiles"] if item["id"] == profile_id), None)
+    if profile is None:
+        raise ValueError("Selecciona un perfil de trabajo de Clipper que exista.")
+    interval = values.get("interval_minutes", existing.get("interval_minutes", 1440) if existing else 1440)
+    if isinstance(interval, bool) or not isinstance(interval, int) or interval not in CLIPPER_AUTOMATION_INTERVALS_MINUTES:
+        raise ValueError("La frecuencia debe ser cada 15 min, 1 h, 6 h o 24 h.")
+    clip_count = values.get("clip_count", existing.get("clip_count", 1) if existing else 1)
+    if isinstance(clip_count, bool) or not isinstance(clip_count, int) or clip_count not in (1, 2, 3):
+        raise ValueError("Cada ejecución puede generar de 1 a 3 clips.")
+    minimum_age = values.get("minimum_age_minutes", existing.get("minimum_age_minutes", 2) if existing else 2)
+    if isinstance(minimum_age, bool) or not isinstance(minimum_age, int) or not 0 <= minimum_age <= 120:
+        raise ValueError("El tiempo de estabilidad debe estar entre 0 y 120 minutos.")
+    mode = str(values.get("mode", existing.get("mode", "supervised") if existing else "supervised"))
+    if mode not in {"supervised", "autonomous"}:
+        raise ValueError("Elige modo supervisado o autónomo local.")
+    enabled = values.get("enabled", existing.get("enabled", True) if existing else True)
+    if not isinstance(enabled, bool):
+        raise ValueError("El estado activo debe ser verdadero o falso.")
+    source_changed = existing is None or source.as_posix() != str(existing.get("source_directory", ""))
+    seen = _automation_directory_fingerprints(source) if source_changed else list(existing.get("seen_files", []))
+    return {
+        "id": str(existing.get("id")) if existing else f"auto-{uuid4().hex[:12]}",
+        "name": name,
+        "source_directory": str(source),
+        "destination_directory": str(destination),
+        "profile_id": profile_id,
+        "interval_minutes": interval,
+        "clip_count": clip_count,
+        "minimum_age_minutes": minimum_age,
+        "mode": mode,
+        "enabled": enabled,
+        "seen_files": seen[-5000:],
+        "created_at": str(existing.get("created_at")) if existing else datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "last_run_at": str(existing.get("last_run_at", "")) if existing else "",
+        "next_run_at": str(existing.get("next_run_at", "")) if existing else (datetime.now(timezone.utc) + timedelta(minutes=interval)).isoformat(),
+        "last_error": str(existing.get("last_error", "")) if existing else "",
+    }
+
+
+def persist_clipper_automations() -> bool:
+    try:
+        CLIPPER_AUTOMATIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary = CLIPPER_AUTOMATIONS_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"schema_version": 1, "automations": clipper_automations}, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(CLIPPER_AUTOMATIONS_PATH)
+        return True
+    except OSError:
+        return False
+
+
+def load_clipper_automations() -> None:
+    global clipper_automations, clipper_automations_load_error
+    clipper_automations = []
+    clipper_automations_load_error = ""
+    if not CLIPPER_AUTOMATIONS_PATH.exists():
+        return
+    try:
+        saved = json.loads(CLIPPER_AUTOMATIONS_PATH.read_text(encoding="utf-8"))
+        items = saved.get("automations") if isinstance(saved, dict) and saved.get("schema_version") == 1 else None
+        if not isinstance(items, list) or len(items) > CLIPPER_AUTOMATION_LIMIT:
+            raise ValueError("El archivo de automatizaciones no tiene un formato compatible.")
+        loaded: list[dict[str, object]] = []
+        ids: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict) or not re.fullmatch(r"auto-[a-f0-9]{12}", str(item.get("id", ""))):
+                raise ValueError("Hay una automatización con identificador no válido.")
+            validated = _validate_clipper_automation(item, existing=item, allow_missing_source=True)
+            seen = item.get("seen_files", [])
+            if not isinstance(seen, list) or len(seen) > 5000 or any(not isinstance(value, str) or len(value) > 2048 for value in seen):
+                raise ValueError("La lista de archivos procesados de una automatización no es válida.")
+            validated["seen_files"] = list(dict.fromkeys(seen))[-5000:]
+            if validated["id"] in ids:
+                raise ValueError("Hay identificadores de automatización duplicados.")
+            ids.add(str(validated["id"]))
+            loaded.append(validated)
+        clipper_automations = loaded
+    except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        clipper_automations = []
+        clipper_automations_load_error = f"No se pudieron cargar las automatizaciones: {exc}. El archivo se conservará sin cambios."
+
+
+load_clipper_automations()
+
+
+def apply_clipper_automation_action(body: dict[str, object]) -> dict[str, object]:
+    global clipper_automations
+    if clipper_automations_load_error:
+        raise ValueError(clipper_automations_load_error)
+    action = str(body.get("action", ""))
+    current = list(clipper_automations)
+    automation_id = str(body.get("id", ""))
+    index = next((i for i, item in enumerate(current) if item["id"] == automation_id), -1)
+    if action == "create":
+        if len(current) >= CLIPPER_AUTOMATION_LIMIT:
+            raise ValueError(f"El límite local es de {CLIPPER_AUTOMATION_LIMIT} automatizaciones.")
+        created = _validate_clipper_automation(body)
+        if any(str(item["name"]).casefold() == created["name"].casefold() for item in current):
+            raise ValueError("Ya existe una automatización con ese nombre.")
+        current.append(created)
+        selected_id = str(created["id"])
+    elif action == "update":
+        if index < 0:
+            raise ValueError("No encuentro la automatización seleccionada.")
+        changed = _validate_clipper_automation(body, existing=current[index])
+        if any(i != index and str(item["name"]).casefold() == changed["name"].casefold() for i, item in enumerate(current)):
+            raise ValueError("Ya existe una automatización con ese nombre.")
+        current[index] = changed
+        selected_id = automation_id
+    elif action in {"pause", "resume"}:
+        if index < 0:
+            raise ValueError("No encuentro la automatización seleccionada.")
+        current[index] = {**current[index], "enabled": action == "resume", "updated_at": datetime.now(timezone.utc).isoformat()}
+        selected_id = automation_id
+    elif action == "delete":
+        if index < 0:
+            raise ValueError("No encuentro la automatización seleccionada.")
+        current.pop(index)
+        for task in task_history:
+            if task.get("automation_id") == automation_id and task.get("state") == "Pendiente de aprobación":
+                task.update(state="Omitida", finished_at=datetime.now(timezone.utc).isoformat())
+                task.setdefault("messages", []).append({"type": "automation.pending_cancelled", "at": datetime.now(timezone.utc).isoformat(), "agent_id": "presenter"})
+        persist_task_history()
+        selected_id = ""
+    else:
+        raise ValueError("Acción de automatización no reconocida.")
+    previous = clipper_automations
+    clipper_automations = current
+    if not persist_clipper_automations():
+        clipper_automations = previous
+        raise OSError("No se pudo guardar clipper_automations.json.")
+    return {"automations": list(clipper_automations), "selected_automation_id": selected_id}
 
 
 publisher_queue: list[dict[str, object]] = []
@@ -673,17 +1542,144 @@ def publisher_metadata(clip: Path, platform: str, language: str) -> dict[str, ob
     }
 
 
-def run_chat(agent_id: str, message: str) -> None:
+def handle_clipper_chat(message: str) -> str | None:
+    """Handle deterministic Clipper commands with its existing local tools."""
+    normalized = message.casefold()
+    if any(token in normalized for token in ("trabajos", "historial", "terminado hoy", "hecho hoy")):
+        today = datetime.now().astimezone().date()
+        records = []
+        for item in task_history:
+            finished_at = item.get("finished_at")
+            if item.get("agent_id") != "presenter" or item.get("state") not in {"Completado", "Error"} or not isinstance(finished_at, str):
+                continue
+            try:
+                is_today = datetime.fromisoformat(finished_at.replace("Z", "+00:00")).astimezone().date() == today
+            except ValueError:
+                continue
+            if is_today:
+                records.append(item)
+        if not records:
+            return "Hoy todavía no tengo trabajos terminados."
+        return "Trabajos de Clipper de hoy:\n" + "\n".join(
+            f"• {item.get('state')}: {item.get('task', 'Tarea')} — {item.get('result') or '; '.join(item.get('errors', []))}"
+            for item in records[-10:]
+        )
+
+    action_words = ("genera", "generame", "genérame", "crea", "haz ", "hazme", "prepara", "prepárame", "preparame", "busca", "procesa")
+    if not any(word in normalized for word in action_words):
+        return None
+    if not any(word in normalized for word in ("clip", "vídeo", "video", "momentos")):
+        return None
+
+    number_words = {"uno": 1, "una": 1, "un": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6}
+    count_match = re.search(r"\b(\d+|uno|una|un|dos|tres|cuatro|cinco|seis)\s+clips?\b", normalized)
+    clip_count = (int(count_match.group(1)) if count_match.group(1).isdigit() else number_words[count_match.group(1)]) if count_match else 1
+    if clip_count > 3:
+        return "El motor actual admite hasta 3 clips por tarea. Puedo preparar 3 ahora o procesar más en varias tareas."
+    files = list_authorized_videos()
+    if not files:
+        return f"No encuentro vídeos en la carpeta local autorizada: {AUTHORIZED_VIDEO_DIR}"
+    mentioned = next((item for item in files if item["name"].casefold() in normalized), None)
+    if mentioned is None and len(files) == 1:
+        mentioned = files[0]
+    if mentioned is None:
+        return "¿Qué vídeo quieres usar? Indica el nombre exacto de uno de estos archivos: " + ", ".join(str(item["name"]) for item in files[:10])
+
+    selected_profile = None
+    for profile in clipper_profiles["profiles"]:
+        aliases = [str(profile.get("name", "")), str(profile.get("platform", ""))]
+        if any(alias and alias.casefold() in normalized for alias in aliases):
+            selected_profile = profile
+            break
+    if selected_profile is None:
+        default_id = clipper_profiles.get("default_profile_id", "")
+        selected_profile = next((item for item in clipper_profiles["profiles"] if item["id"] == default_id), None)
+    if selected_profile is None:
+        selected_profile = clipper_profiles["profiles"][0]
+    settings = dict(selected_profile["settings"])
+    settings["clip_count"] = clip_count
+    if "subtítulos más grandes" in normalized or "subtitulos mas grandes" in normalized:
+        settings["subtitle_size"] = "large"
+    if "sin subtítulos" in normalized or "sin subtitulos" in normalized:
+        settings["subtitles_enabled"] = False
+    if "estilo que te enseñé" in normalized or "estilo que te ensene" in normalized or "referencia" in normalized:
+        refs = list(clipper_references)
+        if len(refs) == 1:
+            settings["reference_style_id"] = refs[0]["id"]
+            settings["edit_pace"] = "reference"
+        elif len(refs) > 1:
+            return "Tengo varios estilos de referencia guardados. Selecciona uno en el perfil antes de pedirme que lo aplique."
+        else:
+            return "Todavía no hay estilos de referencia analizados. Añade un vídeo desde Referencias y podré aplicar sus recomendaciones."
+    effective = validate_agent_settings("presenter", settings)
+    validate_reference_style_binding(effective)
+    if effective.get("edit_pace") == "reference" and not effective.get("reference_style_id"):
+        return "El perfil pide usar un estilo de referencia, pero no tiene ninguno asociado. Asígnalo desde Perfiles."
+    if not (FFMPEG_BIN_DIR / "ffmpeg.exe").is_file() or not CLIPPER_PYTHON.is_file() or not WHISPER_HELPER.is_file():
+        return "No están disponibles las herramientas locales de Clipper. Revisa la instalación de herramientas multimedia."
+    languages = list(dict.fromkeys(str(item).lower() for item in effective["languages"])) if effective["subtitles_enabled"] else []
+    source = (AUTHORIZED_VIDEO_DIR / str(mentioned["name"])).resolve(strict=True)
+    if source.parent != AUTHORIZED_VIDEO_DIR.resolve() or not source.is_file():
+        return "El vídeo ya no está en la carpeta local autorizada. Actualiza la lista e inténtalo de nuevo."
+    output_raw = str(effective.get("output_directory", "")).strip()
+    output_root = Path(output_raw).expanduser() if output_raw else CLIP_OUTPUT_DIR
+    if not output_root.is_absolute():
+        return "La carpeta de salida del perfil debe ser una ruta local absoluta."
+    output_root.mkdir(parents=True, exist_ok=True)
+    output_root = output_root.resolve(strict=True)
+    if not output_root.is_dir():
+        return "La carpeta de salida del perfil no es válida."
+    duration = int(effective["clip_duration_seconds"])
+    if duration < 15 or duration > 30:
+        return "El perfil tiene una duración fuera del rango actual de 15 a 30 segundos."
+    estimated_seconds = estimate_clipper_duration(source, clip_count, len(languages))
+    with state_lock:
+        if "presenter" not in active_agent_ids:
+            return "Activa a Milo para asignarle trabajos de Clipper."
+        current_chat_is_only_work = (
+            state["status"] == "working"
+            and state.get("agent_id") == "presenter"
+            and state.get("task") == message
+            and state.get("phase") == "Respondiendo en el chat"
+        )
+        if state["status"] == "working" and not current_chat_is_only_work:
+            return "La oficina ya está procesando otra tarea. Espera a que termine antes de iniciar otra."
+        task_text = f"Clipper: producir hasta {clip_count} clips de {duration} s de {source.name}"
+        task_id = create_task_record("presenter", task_text, f"Clipper · perfil {selected_profile['name']}")
+        state.update(agent_id="presenter", selected_agent="presenter", agent=AGENTS["presenter"]["name"],
+                     status="working", task=task_text, task_id=task_id, phase="Clipper · preparando vídeo local",
+                     result="", error="", sources=[], script_path="", progress_percent=0,
+                     estimated_duration_seconds=estimated_seconds)
+    run_clipper_task(task_id, source, languages, clip_count, duration, output_root, effective, str(selected_profile["id"]))
+    with state_lock:
+        current = state.copy()
+    if current.get("status") == "error":
+        return f"No pude terminar el trabajo: {current.get('error', 'error desconocido')}"
+    return str(current.get("result") or "La tarea de Clipper ha terminado.")
+
+
+def run_chat(agent_id: str, message: str, session_id: str = "", task_id: str = "") -> None:
+    session_id = session_id or active_chat_session_ids.get(agent_id, "")
     try:
+        if agent_id == "presenter":
+            action_result = handle_clipper_chat(message)
+            if action_result is not None:
+                with state_lock:
+                    append_chat_session_message(agent_id, session_id, {"role": "assistant", "content": action_result})
+                    persist_chat_history()
+                    if state["agent_id"] == agent_id:
+                        state.update(status="done", result=action_result, error="", phase="Respuesta del chat lista")
+                finish_task_record(task_id, result=action_result)
+                return
         with state_lock:
-            conversation = list(chat_history.get(agent_id, []))
+            conversation = list(chat_session_messages(agent_id, session_id))
         answer = call_ollama_messages(agent_id, conversation)
         with state_lock:
-            chat_history[agent_id].append({"role": "assistant", "content": answer})
-            chat_history[agent_id] = chat_history[agent_id][-CHAT_MAX_MESSAGES:]
+            append_chat_session_message(agent_id, session_id, {"role": "assistant", "content": answer})
             persist_chat_history()
             if state["agent_id"] == agent_id and state["task"] == message:
                 state.update(status="done", result=answer, error="", phase="Respuesta del chat lista")
+        finish_task_record(task_id, result=answer)
     except (HTTPError, URLError, TimeoutError, KeyError, json.JSONDecodeError) as exc:
         if isinstance(exc, HTTPError):
             detail = exc.read().decode("utf-8", errors="replace")
@@ -694,6 +1690,17 @@ def run_chat(agent_id: str, message: str) -> None:
         with state_lock:
             if state["agent_id"] == agent_id and state["task"] == message:
                 state.update(status="error", error=detail, result="", phase="Error en el chat")
+                append_chat_session_message(agent_id, session_id, {"role": "assistant", "content": f"No pude completar la solicitud: {detail}"})
+                persist_chat_history()
+        finish_task_record(task_id, error=detail)
+    except Exception as exc:
+        detail = str(exc) or type(exc).__name__
+        with state_lock:
+            if state["agent_id"] == agent_id and state["task"] == message:
+                state.update(status="error", error=detail, result="", phase="Error en el chat")
+                append_chat_session_message(agent_id, session_id, {"role": "assistant", "content": f"No pude completar la solicitud: {detail}"})
+                persist_chat_history()
+        finish_task_record(task_id, error=detail)
 
 
 def code_workspace() -> Path:
@@ -1028,6 +2035,7 @@ def clip_segments_for_window(
 def _choose_transcript_windows(
     segments: list[dict[str, object]], media_duration: float, count: int, clip_duration: float,
     avoid_intervals: list[tuple[float, float]] | None = None,
+    edit_style: str = "balanced", edit_pace: str = "balanced",
 ) -> list[tuple[float, float, str]]:
     target = min(clip_duration, media_duration)
     last_start = max(0.0, media_duration - target)
@@ -1044,7 +2052,14 @@ def _choose_transcript_windows(
             text = str(item.get("text", ""))
             words = len(re.findall(r"\b[\w']+\b", text))
             score += words * min(1.0, overlap / max(0.1, seg_end - seg_start))
-            score += min(5.0, len(re.findall(r"[!?]", text)) * 0.75)
+            punctuation_weight = 1.5 if edit_pace == "fast" else (0.25 if edit_pace == "calm" else 0.75)
+            score += min(5.0, len(re.findall(r"[!?]", text)) * punctuation_weight)
+        if edit_style == "hook_first":
+            preferred_start = max(0.0, min(last_start, media_duration * 0.16 - target / 2)) if slot == 0 else max(0.0, min(last_start, (slot + 0.5) * media_duration / possible_count - target / 2))
+        elif edit_style == "spread":
+            preferred_start = max(0.0, min(last_start, (slot + 0.5) * media_duration / possible_count - target / 2))
+        distance_weight = 0.55 if edit_style == "spread" else (0.4 if edit_style == "hook_first" and slot == 0 else 0.12)
+        score /= 1.0 + distance_weight * abs(candidate - preferred_start) / max(target, 1.0)
         return score, -abs(candidate - preferred_start), -candidate
     chosen: list[tuple[float, float, str]] = []
     available = starts[:]
@@ -1166,15 +2181,33 @@ def _ass_timestamp(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{whole_seconds:02d}.{centis:02d}"
 
 
-def write_ass(path: Path, segments: list[dict[str, object]], captions: list[str], clip_start: float, clip_end: float) -> None:
-    """Write fixed-size, bottom-positioned captions for the 1080x1920 clip."""
+def write_ass(
+    path: Path, segments: list[dict[str, object]], captions: list[str], clip_start: float, clip_end: float,
+    *, play_res: tuple[int, int] = (1080, 1920), style: str = "classic", size: str = "medium", position: str = "bottom",
+) -> None:
+    """Write subtitles using a small, validated set of user-configurable styles."""
+    width, height = play_res
+    base_font_size = round(36 * width / 1080 * {"small": 0.8, "medium": 1.0, "large": 1.2}.get(size, 1.0))
+    font_size = max(16, base_font_size)
+    bold = 1 if style == "bold" else 0
+    primary_colour = "&H0000E8FF" if style == "bold" else "&H00FFFFFF"
+    border_style = 3 if style == "boxed" else 1
+    outline = 0 if style == "boxed" else 2
+    shadow = 0.8 if style != "boxed" else 0
+    alignment, anchor = {
+        "top": (8, 0.16), "center": (5, 0.5), "bottom": (2, 0.82),
+    }.get(position, (2, 0.82))
+    wrap_width = max(20, round(32 * width / 1080))
+    x_position = width // 2
+    y_position = round(height * anchor)
+    margin_x = max(20, round(width * 72 / 1080))
     dialogue_count = 0
     lines = [
-        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920",
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}",
         "ScaledBorderAndShadow: yes", "WrapStyle: 2", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0.8,2,72,72,320,1",
+        f"Style: Default,Arial,{font_size},{primary_colour},&H000000FF,&H00000000,&H80000000,{bold},0,0,0,100,100,0,0,{border_style},{outline},{shadow},{alignment},{margin_x},{margin_x},{max(20, round(height * 0.06))},1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
@@ -1183,11 +2216,10 @@ def write_ass(path: Path, segments: list[dict[str, object]], captions: list[str]
         end = min(clip_end - clip_start, float(item.get("end", 0)) - clip_start)
         if end <= start or not caption:
             continue
-        wrapped = textwrap.wrap(caption, width=32, break_long_words=False, break_on_hyphens=False) or [caption]
+        wrapped = textwrap.wrap(caption, width=wrap_width, break_long_words=False, break_on_hyphens=False) or [caption]
         escaped_lines = [line.replace("\\", r"\\").replace("{", r"\{").replace("}", r"\}") for line in wrapped]
         text = r"\N".join(escaped_lines)
-        # Explicit bottom-center positioning keeps captions away from faces and the frame center.
-        text = r"{\an2\pos(540,1580)}" + text
+        text = f"{{\\an{alignment}\\pos({x_position},{y_position})}}" + text
         lines.append(f"Dialogue: 0,{_ass_timestamp(start)},{_ass_timestamp(end)},Default,,0,0,0,,{text}")
         dialogue_count += 1
     if dialogue_count == 0:
@@ -1200,15 +2232,41 @@ def ffmpeg_subtitle_filter(path: Path) -> str:
     return f"ass=filename='{escaped}'"
 
 
-def export_vertical_clip(source: Path, srt_path: Path, output: Path, start: float, end: float) -> str:
+def clip_output_dimensions(aspect_ratio: str = "9:16", resolution: str = "1080p") -> tuple[int, int]:
+    long_side = int(resolution.removesuffix("p"))
+    ratios = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1)}
+    ratio_width, ratio_height = ratios.get(aspect_ratio, ratios["9:16"])
+    if ratio_width >= ratio_height:
+        width = long_side
+        height = round(long_side * ratio_height / ratio_width)
+    else:
+        height = long_side
+        width = round(long_side * ratio_width / ratio_height)
+    return max(2, width // 2 * 2), max(2, height // 2 * 2)
+
+
+def export_clip(
+    source: Path, subtitle_path: Path | None, output: Path, start: float, end: float,
+    *, aspect_ratio: str = "9:16", resolution: str = "1080p",
+    music_path: Path | None = None, music_volume: float = 0.12,
+) -> str:
     ffmpeg = FFMPEG_BIN_DIR / "ffmpeg.exe"
     duration = end - start
-    video_filter = f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,{ffmpeg_subtitle_filter(srt_path)}"
-    base_args = [
-        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", str(source),
-        "-t", f"{duration:.3f}", "-vf", video_filter, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-        "-map", "0:v:0", "-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output),
-    ]
+    width, height = clip_output_dimensions(aspect_ratio, resolution)
+    video_filter = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
+    if subtitle_path is not None:
+        video_filter += f",{ffmpeg_subtitle_filter(subtitle_path)}"
+    base_args = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", str(source)]
+    if music_path is not None:
+        base_args += ["-stream_loop", "-1", "-i", str(music_path)]
+        audio_filter = f"[0:a]volume=1.0[voice];[1:a]volume={music_volume:.3f}[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
+        base_args += ["-t", f"{duration:.3f}", "-vf", video_filter, "-filter_complex", audio_filter, "-map", "0:v:0", "-map", "[aout]"]
+    else:
+        base_args += ["-t", f"{duration:.3f}", "-vf", video_filter, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-map", "0:v:0", "-map", "0:a:0"]
+    base_args += ["-c:a", "aac", "-b:a", "160k"]
+    if output.suffix.lower() in {".mp4", ".mov"}:
+        base_args += ["-movflags", "+faststart"]
+    base_args += [str(output)]
     encoder_probe = _run_media_command([str(ffmpeg), "-hide_banner", "-encoders"], timeout=30)
     if "h264_nvenc" in encoder_probe.stdout:
         gpu = _run_media_command(base_args[:-1] + ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "22", base_args[-1]], timeout=1800)
@@ -1223,6 +2281,11 @@ def export_vertical_clip(source: Path, srt_path: Path, output: Path, start: floa
     return "libx264"
 
 
+def export_vertical_clip(source: Path, srt_path: Path, output: Path, start: float, end: float) -> str:
+    """Backward-compatible 9:16 export entry point."""
+    return export_clip(source, srt_path, output, start, end)
+
+
 def create_clip_preview(video: Path, output: Path, at_seconds: float = 1.0) -> bool:
     """Save a small still image used by the completed-task preview in the desktop UI."""
     ffmpeg = FFMPEG_BIN_DIR / "ffmpeg.exe"
@@ -1234,9 +2297,35 @@ def create_clip_preview(video: Path, output: Path, at_seconds: float = 1.0) -> b
     return result.returncode == 0 and output.is_file()
 
 
-def run_clipper_task(task_id: str, source: Path, target_languages: list[str], clip_count: int = 1, clip_duration: int = 30, output_root: Path = CLIP_OUTPUT_DIR) -> None:
+def run_clipper_task(
+    task_id: str, source: Path, target_languages: list[str], clip_count: int = 1, clip_duration: int = 30,
+    output_root: Path = CLIP_OUTPUT_DIR, settings: dict[str, object] | None = None, profile_id: str = "",
+) -> None:
     files: list[str] = []
     try:
+        effective_settings = validate_agent_settings("presenter", settings) if settings is not None else dict(agent_settings["presenter"])
+        validate_reference_style_binding(effective_settings)
+        reference_id = str(effective_settings.get("reference_style_id", ""))
+        reference_style = next((item for item in clipper_references if item["id"] == reference_id), None) if reference_id else None
+        if effective_settings.get("edit_pace") == "reference":
+            if reference_style is None:
+                raise ValueError("Elige un estilo de referencia antes de usar su ritmo.")
+            effective_settings["edit_pace"] = str(reference_style["analysis"].get("recommendations", {}).get("edit_pace", "balanced"))
+        subtitles_enabled = bool(effective_settings.get("subtitles_enabled", True))
+        effective_languages = target_languages if subtitles_enabled else []
+        aspect_ratio = str(effective_settings.get("aspect_ratio", "9:16"))
+        resolution = str(effective_settings.get("resolution", "1080p"))
+        edit_style = str(effective_settings.get("edit_style", "balanced"))
+        edit_pace = str(effective_settings.get("edit_pace", "balanced"))
+        export_format = str(effective_settings.get("export_format", "mp4"))
+        music_file = str(effective_settings.get("music_file", ""))
+        music_path: Path | None = None
+        if music_file:
+            music_root = AUTHORIZED_MUSIC_DIR.resolve()
+            music_path = (AUTHORIZED_MUSIC_DIR / music_file).resolve(strict=True)
+            if music_path.parent != music_root or not music_path.is_file() or music_path.stat().st_size > 250 * 1024 * 1024:
+                raise ValueError("La pista debe existir dentro de inputs/authorized_music y pesar menos de 250 MB.")
+        play_res = clip_output_dimensions(aspect_ratio, resolution)
         _set_clipper_phase(task_id, "Clipper · analizando el vídeo y el audio", "Trabajando", "clipper.probe.started", 3)
         metadata = probe_authorized_video(source)
         duration = float(metadata["duration_seconds"])
@@ -1262,7 +2351,7 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
         if not segments:
             raise ValueError("No se detectó voz. Clipper necesita voz o subtítulos suministrados para este flujo.")
         selected_windows = _choose_transcript_windows(
-            segments, duration, clip_count, clip_duration, previous_clip_intervals(source),
+            segments, duration, clip_count, clip_duration, previous_clip_intervals(source), edit_style, edit_pace,
         )
         if len(selected_windows) != clip_count:
             raise ValueError(
@@ -1274,27 +2363,43 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
         encoders: list[str] = []
         preview_images: list[str] = []
         source_language = str(transcript.get("language", "unknown"))
-        total_exports = max(1, len(selected_windows) * len(target_languages))
+        output_languages = effective_languages or ["none"]
+        total_exports = max(1, len(selected_windows) * len(output_languages))
         export_index = 0
         for clip_index, (clip_start, clip_end, _reason) in enumerate(selected_windows, start=1):
-            for target_language in target_languages:
+            for target_language in output_languages:
                 clip_segments = clip_segments_for_window(segments, clip_start, clip_end)
                 if not clip_segments:
                     raise ValueError(f"No se detectó voz dentro del clip {clip_index}.")
                 unit_progress = 48 + round(44 * export_index / total_exports)
-                _set_clipper_phase(task_id, f"Clipper · preparando subtítulos del clip {clip_index}/{len(selected_windows)} · {target_language}", "Trabajando", "clipper.translation.started", unit_progress)
-                captions = translate_caption_segments(clip_segments, source_language, target_language)
-                language_srt = run_dir / f"captions_{clip_index:02d}_{target_language}.srt"
-                write_srt(language_srt, clip_segments, captions, clip_start, clip_end)
-                language_ass = run_dir / f"captions_{clip_index:02d}_{target_language}.ass"
-                write_ass(language_ass, clip_segments, captions, clip_start, clip_end)
-                language_video = run_dir / f"clip_{clip_index:02d}_{target_language}.mp4"
+                language_ass: Path | None = None
+                language_srt: Path | None = None
+                if subtitles_enabled:
+                    _set_clipper_phase(task_id, f"Clipper · preparando subtítulos del clip {clip_index}/{len(selected_windows)} · {target_language}", "Trabajando", "clipper.translation.started", unit_progress)
+                    captions = translate_caption_segments(clip_segments, source_language, target_language)
+                    language_srt = run_dir / f"captions_{clip_index:02d}_{target_language}.srt"
+                    write_srt(language_srt, clip_segments, captions, clip_start, clip_end)
+                    language_ass = run_dir / f"captions_{clip_index:02d}_{target_language}.ass"
+                    write_ass(
+                        language_ass, clip_segments, captions, clip_start, clip_end, play_res=play_res,
+                        style=str(effective_settings.get("subtitle_style", "classic")),
+                        size=str(effective_settings.get("subtitle_size", "medium")),
+                        position=str(effective_settings.get("subtitle_position", "bottom")),
+                    )
+                file_suffix = target_language if subtitles_enabled else "nosub"
+                language_video = run_dir / f"clip_{clip_index:02d}_{file_suffix}.{export_format}"
                 export_progress = 48 + round(44 * (export_index + 0.55) / total_exports)
                 _set_clipper_phase(task_id, f"Clipper · exportando clip {clip_index}/{len(selected_windows)} · {target_language}", "Trabajando", "clipper.export.started", export_progress)
-                encoder = export_vertical_clip(source, language_ass, language_video, clip_start, clip_end)
+                encoder = export_clip(
+                    source, language_ass, language_video, clip_start, clip_end,
+                    aspect_ratio=aspect_ratio, resolution=resolution, music_path=music_path,
+                    music_volume=float(effective_settings.get("music_volume", 0.12)),
+                )
                 encoders.append(encoder)
-                clip_files.extend([str(language_video), str(language_srt), str(language_ass)])
-                if target_language == target_languages[0]:
+                clip_files.append(str(language_video))
+                if language_srt is not None and language_ass is not None:
+                    clip_files.extend([str(language_srt), str(language_ass)])
+                if target_language == output_languages[0]:
                     preview_path = run_dir / f"preview_{clip_index:02d}.jpg"
                     caption_times = [
                         (float(item.get("start", 0)) + float(item.get("end", 0))) / 2 - clip_start
@@ -1313,13 +2418,24 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
                 _set_clipper_phase(task_id, f"Clipper · clip {clip_index}/{len(selected_windows)} listo", "Trabajando", "clipper.export.completed", done_progress)
         manifest = {
             "task_id": task_id,
+            "profile_id": profile_id or None,
+            "reference_style": ({"id": reference_style["id"], "name": reference_style["name"], "instructions": reference_style["instructions"], "analysis": reference_style["analysis"]} if reference_style else None),
             "source_file": source.name,
             "source_language": source_language,
-            "target_languages": target_languages,
+            "target_languages": effective_languages,
             "requested_clip_count": clip_count,
             "clip_duration_seconds": clip_duration,
             "selected_intervals_seconds": [{"start": round(start, 3), "end": round(end, 3), "reason": reason} for start, end, reason in selected_windows],
-            "video_profile": {"width": 1080, "height": 1920, "aspect_ratio": "9:16"},
+            "video_profile": {"width": play_res[0], "height": play_res[1], "aspect_ratio": aspect_ratio, "resolution": resolution},
+            "subtitle_settings": {
+                "enabled": subtitles_enabled,
+                "style": effective_settings.get("subtitle_style", "classic"),
+                "size": effective_settings.get("subtitle_size", "medium"),
+                "position": effective_settings.get("subtitle_position", "bottom"),
+            },
+            "export_format": export_format,
+            "edit_preferences": {"style": edit_style, "pace": edit_pace},
+            "music": {"file": music_file or None, "volume": effective_settings.get("music_volume", 0.12)},
             "audio_processing": "FFmpeg loudnorm I=-16 LUFS, TP=-1.5 dBTP",
             "video_encoders": encoders,
             "preview_images": preview_images,
@@ -1329,13 +2445,13 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
         manifest_path = run_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         files = [str(transcript_path), *clip_files, str(manifest_path)]
-        video_count = len(selected_windows) * len(target_languages)
+        video_count = len(selected_windows) * len(output_languages)
         video_word = "clip" if video_count == 1 else "clips"
         moment_word = "momento" if len(selected_windows) == 1 else "momentos"
-        language_word = "idioma" if len(target_languages) == 1 else "idiomas"
+        output_description = "sin subtítulos" if not effective_languages else f"en {len(effective_languages)} idioma(s)"
         summary = (
             f"Clipper creó {video_count} {video_word} ({len(selected_windows)} {moment_word} "
-            f"× {len(target_languages)} {language_word})."
+            f"· {output_description})."
         )
         finish_task_record(task_id, result=summary, files=files)
         with state_lock:
@@ -1347,6 +2463,231 @@ def run_clipper_task(task_id: str, source: Path, target_languages: list[str], cl
         with state_lock:
             if state.get("task_id") == task_id:
                 state.update(status="error", phase="Clipper · error", result="", error=detail)
+
+
+def _automation_video_candidates(automation: dict[str, object], now: datetime) -> list[tuple[Path, str]]:
+    root = Path(str(automation["source_directory"])).resolve(strict=True)
+    cutoff = now.timestamp() - int(automation.get("minimum_age_minutes", 2)) * 60
+    seen = set(str(item) for item in automation.get("seen_files", []))
+    candidates: list[tuple[Path, str]] = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name.casefold()):
+        try:
+            resolved = path.resolve(strict=True)
+            if resolved.parent != root or not resolved.is_file() or resolved.suffix.lower() not in VIDEO_EXTENSIONS:
+                continue
+            stat = resolved.stat()
+            if stat.st_size > MAX_VIDEO_SIZE_BYTES or stat.st_mtime > cutoff:
+                continue
+            fingerprint = f"{resolved.name}|{stat.st_size}|{stat.st_mtime_ns}"
+            if fingerprint not in seen:
+                candidates.append((resolved, fingerprint))
+        except OSError:
+            continue
+    return candidates[:CLIPPER_AUTOMATION_MAX_PENDING_PER_SCAN]
+
+
+def _automation_settings(automation: dict[str, object]) -> tuple[dict[str, object], list[str], Path]:
+    profile_id = str(automation["profile_id"])
+    profile = next((item for item in clipper_profiles["profiles"] if item["id"] == profile_id), None)
+    if profile is None:
+        raise ValueError("El perfil asociado a la automatización ya no existe.")
+    settings = dict(profile["settings"])
+    settings["clip_count"] = int(automation["clip_count"])
+    settings["output_directory"] = str(automation["destination_directory"])
+    effective = validate_agent_settings("presenter", settings)
+    validate_reference_style_binding(effective)
+    if effective.get("edit_pace") == "reference" and not effective.get("reference_style_id"):
+        raise ValueError("El perfil necesita una referencia asociada antes de ejecutar esta automatización.")
+    languages = list(dict.fromkeys(str(item).lower() for item in effective["languages"])) if effective["subtitles_enabled"] else []
+    destination = Path(str(automation["destination_directory"])).expanduser().resolve(strict=False)
+    if not destination.is_absolute():
+        raise ValueError("La carpeta de destino debe ser una ruta absoluta.")
+    return effective, languages, destination
+
+
+def _add_automation_task_record(
+    automation: dict[str, object], source: Path, fingerprint: str, settings: dict[str, object], task_id: str,
+    *, supervised: bool,
+) -> None:
+    for record in reversed(task_history):
+        if record.get("id") != task_id:
+            continue
+        record.update({
+            "automation_id": automation["id"],
+            "automation_name": automation["name"],
+            "automation_mode": automation["mode"],
+            "source_path": str(source),
+            "source_fingerprint": fingerprint,
+            "profile_id": automation["profile_id"],
+            "settings_snapshot": dict(settings),
+            "destination_directory": automation["destination_directory"],
+        })
+        if supervised:
+            record["state"] = "Pendiente de aprobación"
+            record["messages"] = [{"type": "automation.approval_requested", "at": datetime.now(timezone.utc).isoformat(), "agent_id": "presenter"}]
+        persist_task_history()
+        return
+
+
+def _launch_automation_task(automation: dict[str, object], source: Path, fingerprint: str) -> str | None:
+    if not (FFMPEG_BIN_DIR / "ffmpeg.exe").is_file() or not CLIPPER_PYTHON.is_file() or not WHISPER_HELPER.is_file():
+        raise ValueError("No están disponibles las herramientas locales de Clipper.")
+    if not source.is_file() or source.stat().st_size > MAX_VIDEO_SIZE_BYTES:
+        raise ValueError("El vídeo desapareció o supera el límite local de 1,5 GB.")
+    effective, languages, destination = _automation_settings(automation)
+    clip_count = int(automation["clip_count"])
+    clip_duration = int(effective["clip_duration_seconds"])
+    if automation["mode"] == "supervised":
+        with state_lock:
+            task_text = f"Clipper: producir hasta {clip_count} clips de {clip_duration} s de {source.name}"
+            task_id = create_task_record("presenter", task_text, f"Clipper · automatización {automation['name']}")
+            _add_automation_task_record(automation, source, fingerprint, effective, task_id, supervised=True)
+        return task_id
+
+    destination.mkdir(parents=True, exist_ok=True)
+    destination = destination.resolve(strict=True)
+    estimate = estimate_clipper_duration(source, clip_count, len(languages))
+    with state_lock:
+        if "presenter" not in active_agent_ids or state["status"] == "working":
+            return None
+        task_text = f"Clipper: producir hasta {clip_count} clips de {clip_duration} s de {source.name}"
+        task_id = create_task_record("presenter", task_text, f"Clipper · automatización {automation['name']}")
+        _add_automation_task_record(automation, source, fingerprint, effective, task_id, supervised=False)
+        state.update(agent_id="presenter", selected_agent="presenter", agent=AGENTS["presenter"]["name"],
+                     status="working", task=task_text, task_id=task_id, phase="Clipper · automatización local",
+                     result="", error="", sources=[], script_path="", progress_percent=0,
+                     estimated_duration_seconds=estimate)
+    Thread(target=run_clipper_task, args=(task_id, source, languages, clip_count, clip_duration, destination, effective, str(automation["profile_id"])), daemon=True).start()
+    return task_id
+
+
+def run_clipper_automation_once(automation_id: str, *, now: datetime | None = None) -> dict[str, object]:
+    current_time = now or datetime.now(timezone.utc)
+    with clipper_automation_lock:
+        automation = next((dict(item) for item in clipper_automations if item["id"] == automation_id), None)
+    if automation is None or not automation.get("enabled"):
+        return {"queued": 0, "skipped": "inactive"}
+    try:
+        candidates = _automation_video_candidates(automation, current_time)
+    except (OSError, ValueError) as exc:
+        candidates = []
+        automation["last_error"] = str(exc)
+    if automation.get("mode") == "autonomous" and candidates:
+        with state_lock:
+            busy = state["status"] == "working" or "presenter" not in active_agent_ids
+        if busy:
+            return {"queued": 0, "skipped": "busy"}
+    queued = 0
+    seen = list(automation.get("seen_files", []))
+    for source, fingerprint in candidates:
+        try:
+            task_id = _launch_automation_task(automation, source, fingerprint)
+        except (OSError, ValueError, KeyError) as exc:
+            automation["last_error"] = str(exc)
+            break
+        if task_id is None:
+            return {"queued": queued, "skipped": "busy"}
+        seen.append(fingerprint)
+        queued += 1
+        if automation.get("mode") == "autonomous":
+            break
+    automation["seen_files"] = list(dict.fromkeys(seen))[-5000:]
+    automation["last_run_at"] = current_time.isoformat()
+    automation["next_run_at"] = (current_time + timedelta(minutes=int(automation["interval_minutes"]))).isoformat()
+    with clipper_automation_lock:
+        index = next((i for i, item in enumerate(clipper_automations) if item["id"] == automation_id), -1)
+        if index < 0:
+            return {"queued": queued, "skipped": "deleted"}
+        previous = clipper_automations[index]
+        clipper_automations[index] = automation
+        if not persist_clipper_automations():
+            clipper_automations[index] = previous
+            return {"queued": queued, "error": "No se pudo persistir el estado de la automatización."}
+    return {"queued": queued, "error": str(automation.get("last_error", ""))}
+
+
+def resolve_automation_approval(task_id: str, decision: str) -> dict[str, object]:
+    if decision not in {"approve", "reject"}:
+        raise ValueError("Elige aprobar u omitir la tarea pendiente.")
+    with state_lock:
+        record = next((item for item in task_history if item.get("id") == task_id), None)
+        if record is None or record.get("state") != "Pendiente de aprobación" or not record.get("automation_id"):
+            raise ValueError("No encuentro una tarea automática pendiente de aprobación.")
+        if decision == "reject":
+            now = datetime.now(timezone.utc).isoformat()
+            record["state"] = "Omitida"
+            record["finished_at"] = now
+            record.setdefault("messages", []).append({"type": "automation.rejected", "at": now, "agent_id": "presenter"})
+            persist_task_history()
+            return {"approved": False, "task": dict(record)}
+        snapshot = dict(record.get("settings_snapshot", {}))
+        automation_id = str(record["automation_id"])
+        source = Path(str(record.get("source_path", ""))).resolve(strict=True)
+        destination = Path(str(record.get("destination_directory", ""))).resolve(strict=False)
+        profile_id = str(record.get("profile_id", ""))
+        fingerprint = str(record.get("source_fingerprint", ""))
+    with clipper_automation_lock:
+        automation = next((dict(item) for item in clipper_automations if item["id"] == automation_id), None)
+    if automation is None:
+        raise ValueError("La automatización se eliminó; no se puede aprobar su tarea.")
+    root = Path(str(automation["source_directory"])).resolve(strict=True)
+    if source.parent != root or not source.is_file():
+        raise ValueError("El vídeo ya no está directamente dentro de la carpeta de origen autorizada.")
+    stat = source.stat()
+    current_fingerprint = f"{source.name}|{stat.st_size}|{stat.st_mtime_ns}"
+    if fingerprint != current_fingerprint:
+        raise ValueError("El vídeo cambió desde que se detectó. Espera al siguiente escaneo para procesarlo.")
+    if not (FFMPEG_BIN_DIR / "ffmpeg.exe").is_file() or not CLIPPER_PYTHON.is_file() or not WHISPER_HELPER.is_file():
+        raise ValueError("No están disponibles las herramientas locales de Clipper.")
+    effective = validate_agent_settings("presenter", snapshot)
+    validate_reference_style_binding(effective)
+    languages = list(dict.fromkeys(str(item).lower() for item in effective["languages"])) if effective["subtitles_enabled"] else []
+    destination.mkdir(parents=True, exist_ok=True)
+    destination = destination.resolve(strict=True)
+    estimate = estimate_clipper_duration(source, int(effective["clip_count"]), len(languages))
+    with state_lock:
+        if state["status"] == "working":
+            raise ValueError("La oficina está procesando otra tarea. Vuelve a aprobar cuando termine.")
+        record = next((item for item in task_history if item.get("id") == task_id), None)
+        if record is None or record.get("state") != "Pendiente de aprobación":
+            raise ValueError("La aprobación ya no está pendiente.")
+        now = datetime.now(timezone.utc).isoformat()
+        record["state"] = "Trabajando"
+        record.setdefault("messages", []).append({"type": "automation.approved", "at": now, "agent_id": "presenter"})
+        persist_task_history()
+        clip_count = int(effective["clip_count"])
+        clip_duration = int(effective["clip_duration_seconds"])
+        task_text = str(record["task"])
+        state.update(agent_id="presenter", selected_agent="presenter", agent=AGENTS["presenter"]["name"],
+                     status="working", task=task_text, task_id=task_id, phase="Clipper · tarea automática aprobada",
+                     result="", error="", sources=[], script_path="", progress_percent=0,
+                     estimated_duration_seconds=estimate)
+    Thread(target=run_clipper_task, args=(task_id, source, languages, clip_count, clip_duration, destination, effective, profile_id), daemon=True).start()
+    return {"approved": True, "task_id": task_id}
+
+
+def clipper_automation_scheduler() -> None:
+    while True:
+        time.sleep(5)
+        now = datetime.now(timezone.utc)
+        for automation in list(clipper_automations):
+            if not automation.get("enabled"):
+                continue
+            try:
+                next_run = datetime.fromisoformat(str(automation.get("next_run_at", "")).replace("Z", "+00:00"))
+            except ValueError:
+                next_run = now
+            if next_run <= now:
+                try:
+                    run_clipper_automation_once(str(automation["id"]), now=now)
+                except Exception as exc:
+                    with clipper_automation_lock:
+                        for item in clipper_automations:
+                            if item["id"] == automation["id"]:
+                                item["last_error"] = str(exc)
+                                item["last_run_at"] = now.isoformat()
+                                item["next_run_at"] = (now + timedelta(minutes=int(item["interval_minutes"]))).isoformat()
+                        persist_clipper_automations()
 
 
 def safe_filename(title: str) -> str:
@@ -1443,6 +2784,64 @@ class OfficeHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:
+        if urlparse(self.path).path == "/api/clipper/automations":
+            with clipper_automation_lock:
+                automations = [dict(item) for item in clipper_automations]
+            with state_lock:
+                pending = [dict(item) for item in reversed(task_history) if item.get("automation_id") and item.get("state") == "Pendiente de aprobación"]
+            self._json({"automations": automations, "pending_tasks": pending, "error": clipper_automations_load_error})
+            return
+        if urlparse(self.path).path == "/api/clipper/references":
+            with state_lock:
+                self._json({"references": clipper_references, "error": clipper_references_load_error})
+            return
+        if urlparse(self.path).path == "/api/agents/presenter/profiles":
+            with state_lock:
+                self._json({"profiles": clipper_profiles["profiles"], "default_profile_id": clipper_profiles["default_profile_id"], "error": clipper_profiles_load_error})
+            return
+        agent_profile_match = re.fullmatch(r"/api/agents/([a-z0-9_-]+)/profile", urlparse(self.path).path)
+        if agent_profile_match:
+            agent_id = agent_profile_match.group(1)
+            if agent_id not in AGENTS:
+                self._json({"error": "No encuentro ese agente."}, 404)
+                return
+            with state_lock:
+                profile_settings = dict(agent_settings.get(agent_id, {}))
+                agent_tasks = [
+                    record for record in task_history
+                    if record.get("agent_id") == agent_id
+                    and (agent_id != "presenter" or str(record.get("task", "")).startswith("Clipper:"))
+                ]
+                completed_tasks = sum(record.get("state") == "Completado" for record in agent_tasks)
+                failed_tasks = sum(record.get("state") == "Error" for record in agent_tasks)
+                current_activity = {
+                    "status": state.get("status", "idle") if state.get("agent_id") == agent_id else "idle",
+                    "task": state.get("task", "") if state.get("agent_id") == agent_id else "",
+                }
+                experience_points = int(agent_progress.get(agent_id, {}).get("experience_points", 0))
+            profile = {
+                "agent_id": agent_id,
+                "name": AGENTS[agent_id]["name"],
+                "role": AGENTS[agent_id].get("role", DEFAULT_AGENT_ROLES.get(agent_id, AGENTS[agent_id]["name"])),
+                "personality": CLIPPER_PERSONALITY if agent_id == "presenter" else "",
+                "settings": profile_settings,
+                "capabilities": {
+                    "settings": CLIPPER_SETTING_OPTIONS if agent_id == "presenter" else {},
+                    "skills": CLIPPER_SKILLS if agent_id == "presenter" else [],
+                    "talent_tree": clipper_talent_tree_payload(experience_points) if agent_id == "presenter" else [],
+                },
+                "activity": current_activity,
+                "stats": {
+                    "completed_tasks": completed_tasks, "failed_tasks": failed_tasks, "history_limit": TASK_HISTORY_LIMIT,
+                    "experience_points": experience_points,
+                    "level": experience_points // AGENT_EXPERIENCE_PER_LEVEL + 1,
+                    "level_progress": experience_points % AGENT_EXPERIENCE_PER_LEVEL,
+                    "experience_per_level": AGENT_EXPERIENCE_PER_LEVEL,
+                },
+                "settings_error": agent_settings_load_error if agent_id == "presenter" else "",
+            }
+            self._json({"profile": profile})
+            return
         if self.path == "/api/publisher/clips":
             try:
                 self._json({"clips": list_publisher_clips(), "directory": str(CLIP_OUTPUT_DIR)})
@@ -1477,7 +2876,13 @@ class OfficeHandler(BaseHTTPRequestHandler):
             with state_lock:
                 snapshot = dict(state)
                 snapshot["chat_history"] = {key: list(messages) for key, messages in chat_history.items()}
+                snapshot["chat_sessions"] = {
+                    key: [{"id": item["id"], "title": item["title"], "created_at": item["created_at"], "updated_at": item["updated_at"]} for item in values]
+                    for key, values in chat_sessions.items()
+                }
+                snapshot["active_chat_sessions"] = dict(active_chat_session_ids)
                 snapshot["task_history"] = list(reversed(task_history[-100:]))
+                snapshot["agent_progression"] = {agent_id: dict(value) for agent_id, value in agent_progress.items()}
                 snapshot["agent_activity"] = [
                     {
                         "id": key,
@@ -1511,10 +2916,143 @@ class OfficeHandler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self) -> None:
+        if urlparse(self.path).path in {"/api/clipper/automations", "/api/clipper/automations/approve"}:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 65_536:
+                    raise ValueError("Solicitud vacía o demasiado grande.")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida.")
+                if urlparse(self.path).path.endswith("/approve"):
+                    result = resolve_automation_approval(str(body.get("task_id", "")), str(body.get("decision", "")))
+                else:
+                    with clipper_automation_lock:
+                        result = apply_clipper_automation_action(body)
+            except OSError as exc:
+                self._json({"error": str(exc)}, 500)
+                return
+            except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                self._json({"error": str(exc)}, 400)
+                return
+            self._json({"saved": True, **result})
+            return
+        if urlparse(self.path).path == "/api/clipper/references":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 16_384:
+                    raise ValueError("Solicitud vacía o demasiado grande.")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida.")
+                if body.get("action") == "analyze":
+                    result = apply_clipper_reference_action(body)
+                else:
+                    with state_lock:
+                        result = apply_clipper_reference_action(body)
+            except OSError as exc:
+                self._json({"error": str(exc)}, 500)
+                return
+            except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                self._json({"error": str(exc)}, 400)
+                return
+            self._json({"saved": True, **result})
+            return
+        if urlparse(self.path).path == "/api/agents/presenter/profiles":
+            if clipper_profiles_load_error:
+                self._json({"error": clipper_profiles_load_error}, 409)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 65_536:
+                    raise ValueError("Solicitud vacía o demasiado grande.")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida.")
+                result = apply_clipper_profile_action(body)
+            except OSError as exc:
+                self._json({"error": str(exc)}, 500)
+                return
+            except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                self._json({"error": str(exc)}, 400)
+                return
+            self._json({"saved": True, **result})
+            return
+        agent_profile_match = re.fullmatch(r"/api/agents/([a-z0-9_-]+)/profile", urlparse(self.path).path)
+        if agent_profile_match:
+            agent_id = agent_profile_match.group(1)
+            if agent_id not in AGENTS:
+                self._json({"error": "No encuentro ese agente."}, 404)
+                return
+            if agent_id == "presenter" and agent_settings_load_error:
+                self._json({"error": agent_settings_load_error}, 409)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 16_384:
+                    raise ValueError("Solicitud vacía o demasiado grande")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                values = body.get("settings") if isinstance(body, dict) else None
+                if not isinstance(values, dict):
+                    raise ValueError("Los ajustes no tienen un formato válido.")
+                saved_settings = validate_agent_settings(agent_id, values)
+            except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                self._json({"error": str(exc)}, 400)
+                return
+            with state_lock:
+                previous_settings = agent_settings.get(agent_id, {})
+                agent_settings[agent_id] = saved_settings
+                if not persist_agent_settings():
+                    agent_settings[agent_id] = previous_settings
+                    self._json({"error": "No se pudo guardar el archivo local de preferencias."}, 500)
+                    return
+            self._json({"saved": True, "settings": saved_settings})
+            return
+        if self.path == "/api/chat/sessions":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 8192:
+                    raise ValueError("Solicitud vacía o demasiado grande")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError("Solicitud no válida")
+                agent_id = str(body.get("agent", "")).strip().lower()
+                action = str(body.get("action", ""))
+                session_id = str(body.get("session_id", ""))
+            except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+                self._json({"error": "Solicitud no válida"}, 400)
+                return
+            with state_lock:
+                if agent_id not in AGENTS or agent_id not in active_agent_ids:
+                    self._json({"error": "Selecciona un agente activo."}, 409)
+                    return
+                if state["status"] == "working":
+                    self._json({"error": "Espera a que termine la respuesta antes de cambiar de sesión."}, 409)
+                    return
+                if action == "create":
+                    session_id = create_chat_session(agent_id)
+                elif action == "activate":
+                    session = next((item for item in chat_sessions.get(agent_id, []) if item.get("id") == session_id), None)
+                    if session is None:
+                        self._json({"error": "No encuentro esa sesión de conversación."}, 404)
+                        return
+                    active_chat_session_ids[agent_id] = session_id
+                    chat_history[agent_id] = list(session.get("messages", []))
+                    persist_chat_history()
+                else:
+                    self._json({"error": "Acción de sesión no válida."}, 400)
+                    return
+            self._json({"saved": True, "agent": agent_id, "session_id": session_id})
+            return
         if self.path == "/api/chat/clear":
             with state_lock:
                 for agent_id in AGENTS:
                     chat_history[agent_id] = []
+                    active_id = active_chat_session_ids.get(agent_id, "")
+                    session = next((item for item in chat_sessions.get(agent_id, []) if item.get("id") == active_id), None)
+                    if session is not None:
+                        session["messages"] = []
+                        session["updated_at"] = datetime.now(timezone.utc).isoformat()
                 persist_chat_history()
             self._json({"cleared": True})
             return
@@ -1643,16 +3181,32 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 if not isinstance(body, dict):
                     raise ValueError("Solicitud no válida")
                 filename = str(body.get("filename", "")).strip()
-                languages = body.get("languages", ["es", "en"])
-                if not isinstance(languages, list) or not languages or len(languages) > 2:
-                    raise ValueError("Elige uno o dos idiomas de subtítulos.")
-                target_languages = list(dict.fromkeys(str(item).lower() for item in languages))
-                output_raw = str(body.get("output_directory", "")).strip()
+                overrides = body.get("settings", {})
+                if not isinstance(overrides, dict):
+                    raise ValueError("Los ajustes de Clipper no tienen un formato válido.")
+                overrides = dict(overrides)
+                profile_id = str(body.get("profile_id", "")).strip()
+                if profile_id:
+                    selected_profile = next((item for item in clipper_profiles["profiles"] if item["id"] == profile_id), None)
+                    if selected_profile is None:
+                        raise ValueError("El perfil de trabajo seleccionado ya no existe.")
+                    merged_settings = dict(selected_profile["settings"])
+                    merged_settings.update(overrides)
+                    overrides = merged_settings
+                for key in ("aspect_ratio", "resolution", "clip_count", "clip_duration_seconds", "languages", "subtitles_enabled", "subtitle_style", "subtitle_size", "subtitle_position", "edit_style", "edit_pace", "export_format", "music_file", "music_volume", "reference_style_id"):
+                    if key in body:
+                        overrides[key] = body[key]
+                effective_settings = validate_agent_settings("presenter", overrides)
+                validate_reference_style_binding(effective_settings)
+                if effective_settings.get("edit_pace") == "reference" and not effective_settings.get("reference_style_id"):
+                    raise ValueError("Elige un estilo de referencia para usar su ritmo recomendado.")
+                target_languages = list(dict.fromkeys(str(item).lower() for item in effective_settings["languages"])) if effective_settings["subtitles_enabled"] else []
+                output_raw = str(body.get("output_directory", effective_settings.get("output_directory", ""))).strip()
                 output_root = Path(output_raw).expanduser() if output_raw else CLIP_OUTPUT_DIR
                 if not output_root.is_absolute():
                     raise ValueError("La carpeta de salida debe ser una ruta local absoluta.")
-                clip_count = int(body.get("clip_count", 1))
-                clip_duration = int(body.get("clip_duration_seconds", 30))
+                clip_count = int(effective_settings["clip_count"])
+                clip_duration = int(effective_settings["clip_duration_seconds"])
                 if clip_count < 1 or clip_count > 3:
                     raise ValueError("La versión de prueba permite entre 1 y 3 clips.")
                 if clip_duration < 15 or clip_duration > 30:
@@ -1688,18 +3242,19 @@ class OfficeHandler(BaseHTTPRequestHandler):
             estimated_seconds = estimate_clipper_duration(source, clip_count, len(target_languages))
             with state_lock:
                 if "presenter" not in active_agent_ids:
-                    self._json({"error": "Activa a Luz para asignarle el primer perfil de Clipper."}, 409)
+                    self._json({"error": "Activa a Milo para asignarle el primer trabajo de Clipper."}, 409)
                     return
                 if state["status"] == "working":
                     self._json({"error": "La oficina ya está procesando otra tarea."}, 409)
                     return
-                task_text = f"Clipper: producir hasta {clip_count} clips de {clip_duration} s de {filename} en {', '.join(target_languages)}"
-                task_id = create_task_record("presenter", task_text, "Clipper · perfil Milo")
+                subtitle_description = f"con subtítulos en {', '.join(target_languages)}" if target_languages else "sin subtítulos"
+                task_text = f"Clipper: producir hasta {clip_count} clips de {clip_duration} s de {filename} {subtitle_description}"
+                task_id = create_task_record("presenter", task_text, f"Clipper · perfil {selected_profile['name']}" if profile_id else "Clipper · preferencias generales")
                 state.update(agent_id="presenter", selected_agent="presenter", agent=AGENTS["presenter"]["name"],
                              status="working", task=task_text, task_id=task_id, phase="Clipper · preparando vídeo local",
                              result="", error="", sources=[], script_path="", progress_percent=0,
                              estimated_duration_seconds=estimated_seconds)
-            Thread(target=run_clipper_task, args=(task_id, source, target_languages, clip_count, clip_duration, output_root), daemon=True).start()
+            Thread(target=run_clipper_task, args=(task_id, source, target_languages, clip_count, clip_duration, output_root, effective_settings, profile_id), daemon=True).start()
             self._json({"accepted": True, "task_id": task_id}, 202)
             return
         if self.path == "/api/scout/search":
@@ -1806,6 +3361,8 @@ class OfficeHandler(BaseHTTPRequestHandler):
                         return
                     AGENTS.pop(agent_id, None)
                     chat_history.pop(agent_id, None)
+                    chat_sessions.pop(agent_id, None)
+                    active_chat_session_ids.pop(agent_id, None)
                     persist_chat_history()
                     if state["selected_agent"] == agent_id:
                         state["selected_agent"] = next(key for key in AGENTS if key in active_agent_ids)
@@ -1833,6 +3390,8 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 AGENTS[agent_id] = {"name": name, "role": role, "system": system, "custom": True}
                 active_agent_ids.add(agent_id)
                 chat_history[agent_id] = []
+                chat_sessions[agent_id] = []
+                create_chat_session(agent_id, "Conversación principal")
                 if state["status"] != "working":
                     state["selected_agent"] = agent_id
                 persist_agent_roster()
@@ -1848,6 +3407,7 @@ class OfficeHandler(BaseHTTPRequestHandler):
                     raise ValueError("Solicitud no válida")
                 message = str(body.get("message", "")).strip()[:2000]
                 agent_id = str(body.get("agent", "bitcoin")).strip().lower()
+                session_id = str(body.get("session_id", "")).strip()
             except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
                 self._json({"error": "Solicitud no válida"}, 400)
                 return
@@ -1864,9 +3424,18 @@ class OfficeHandler(BaseHTTPRequestHandler):
                 if state["status"] == "working":
                     self._json({"error": "La oficina ya está procesando otra tarea."}, 409)
                     return
-                chat_history.setdefault(agent_id, []).append({"role": "user", "content": message})
-                chat_history[agent_id] = chat_history[agent_id][-CHAT_MAX_MESSAGES:]
+                session_id = session_id or active_chat_session_ids.get(agent_id, "")
+                session = next((item for item in chat_sessions.get(agent_id, []) if item.get("id") == session_id), None)
+                if session is None:
+                    self._json({"error": "La sesión ya no existe. Actualiza la lista de conversaciones."}, 409)
+                    return
+                active_chat_session_ids[agent_id] = session_id
+                chat_history[agent_id] = list(session.get("messages", []))
+                append_chat_session_message(agent_id, session_id, {"role": "user", "content": message})
                 persist_chat_history()
+                # Clipper registra sus propios trabajos específicos al procesarlos;
+                # evitar duplicar el mismo clip como una segunda tarea de chat.
+                task_id = "" if agent_id == "presenter" else create_task_record(agent_id, message, AGENTS[agent_id]["name"])
                 state.update(
                     agent_id=agent_id,
                     selected_agent=agent_id,
@@ -1878,8 +3447,9 @@ class OfficeHandler(BaseHTTPRequestHandler):
                     phase="Respondiendo en el chat",
                     sources=[],
                     script_path="",
+                    task_id=task_id,
                 )
-            Thread(target=run_chat, args=(agent_id, message), daemon=True).start()
+            Thread(target=run_chat, args=(agent_id, message, session_id, task_id), daemon=True).start()
             self._json({"accepted": True}, 202)
             return
         if self.path in ("/api/code/propose", "/api/code/apply"):
@@ -2022,6 +3592,7 @@ class OfficeHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    Thread(target=clipper_automation_scheduler, name="ClipperAutomationScheduler", daemon=True).start()
     print(f"Oficina local: http://{HOST}:{PORT}")
     print(f"{len(active_agent_ids)} agentes locales conectados a Ollama ({MODEL})")
     ThreadingHTTPServer((HOST, PORT), OfficeHandler).serve_forever()

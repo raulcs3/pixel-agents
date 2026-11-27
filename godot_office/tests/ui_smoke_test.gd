@@ -19,10 +19,77 @@ func run_ui_smoke_test() -> void:
 	root.size = Vector2i(1600, 900)
 	await process_frame
 	app.call("update_hud_layout")
+	var initial_active_agents: Array[String]=[]
+	for agent in app.get("agents"):
+		if typeof(agent)==TYPE_DICTIONARY and bool(agent.get("active",false)):
+			initial_active_agents.append(str(agent.get("id","")))
+	initial_active_agents.sort()
+	if initial_active_agents!=["news","presenter","publisher"]:
+		fail("La oficina muestra agentes fuera del equipo FREE antes de recibir el roster del servidor.")
+		return
+	var welcome_panel:=app.get("welcome_panel") as PanelContainer
+	var greeting_agents:=0
+	for agent in app.get("agents"):
+		if bool(agent.get("active",false)) and str(agent.get("mode",""))=="greeting":
+			greeting_agents+=1
+	if welcome_panel==null or not welcome_panel.visible or greeting_agents!=3:
+		fail("La bienvenida inicial no reúne y anima a los tres agentes activos.")
+		return
+	var selector:=app.get("agent_selector_panel") as PanelContainer
+	var selector_row:=app.get("agent_selector_row") as HBoxContainer
+	var notification:=app.get("notification_panel") as PanelContainer
+	if selector==null or selector_row==null or selector_row.get_child_count()!=3 or notification==null:
+		fail("El selector rápido no muestra retratos para los tres agentes activos.")
+		return
+	if selector_row.get_child(0).get_child(0).get_child(0).texture==null or notification.anchor_top<=selector.anchor_bottom:
+		fail("El selector no tiene retrato o se superpone con las notificaciones.")
+		return
 	var clip_count_picker: OptionButton = app.get("clip_count_picker")
 	if clip_count_picker == null or clip_count_picker.get_item_count() != 3 or clip_count_picker.get_item_id(0) != 1:
 		fail("El selector de Clipper no ofrece una cantidad clara de uno a tres clips.")
 		return
+	if app.get("clipper_profile_picker") == null or app.get("clipper_profiles_status") == null or app.get("clipper_reference_style_picker") == null:
+		fail("El panel de Clipper no expone perfiles y selección de estilo de referencia.")
+		return
+	var clipper_card: VBoxContainer=app.get("clipper_personal_card")
+	var has_editor_label:=false
+	for child in clipper_card.get_children():
+		if child is Button and (child as Button).text=="Configurar como editor": has_editor_label=true
+	if not has_editor_label:
+		fail("La ficha de Clipper no muestra la etiqueta corregida «Configurar como editor».")
+		return
+	var has_automation_button:=false
+	for child in clipper_card.get_children():
+		if child is Button and (child as Button).text=="Automatizaciones locales": has_automation_button=true
+	var automation_window: Window=app.get("clipper_automation_window")
+	var automation_mode: OptionButton=app.get("clipper_automation_mode")
+	if not has_automation_button or automation_window==null or automation_window.visible or automation_mode==null or automation_mode.get_item_metadata(0)!="supervised":
+		fail("La ficha de Clipper no ofrece automatizaciones cerradas al inicio con modo supervisado predeterminado.")
+		return
+	var talent_window: Window=app.get("clipper_talent_window")
+	var has_talent_button:=false
+	for child in clipper_card.get_children():
+		if child is Button and (child as Button).text=="Ver evolución y habilidades": has_talent_button=true
+	if not has_talent_button or talent_window==null or talent_window.visible:
+		fail("La ficha de Clipper no ofrece el árbol de habilidades cerrado al inicio.")
+		return
+	var reference_response:=HTTPRequest.new()
+	var reference_payload: Dictionary={"references":[{"id":"ref-abcdef123456","name":"Referencia demo","instructions":"","analysis":{"schema_version":1,"recommendations":{"edit_pace":"fast"},"not_analyzed":[]}}]}
+	app.call("_on_clipper_references_response",HTTPRequest.RESULT_SUCCESS,200,PackedStringArray(),JSON.stringify(reference_payload).to_utf8_buffer(),reference_response,false,"")
+	var reference_style_picker: OptionButton=app.get("clipper_reference_style_picker")
+	if reference_style_picker.item_count!=2 or str(reference_style_picker.get_item_metadata(1))!="ref-abcdef123456":
+		fail("El selector de perfiles no cargó la referencia de estilo." )
+		return
+	reference_style_picker.select(1)
+	app.call("_on_clipper_reference_style_profile_selected",1)
+	var edit_pace_picker: OptionButton=app.get("clipper_edit_pace_picker")
+	if edit_pace_picker.selected!=3 or str(app.call("collect_clipper_settings").get("edit_pace",""))!="reference":
+		fail("Asociar una referencia no activó su ritmo medido." )
+		return
+	reference_style_picker.select(0)
+	app.call("_on_clipper_reference_style_profile_selected",0)
+	edit_pace_picker.select(1)
+	app.call("_mark_clipper_settings_changed")
 	var preview_test_dir: String = ProjectSettings.globalize_path("res://.godot/clipper_ui_smoke")
 	DirAccess.make_dir_recursive_absolute(preview_test_dir)
 	var preview_image := Image.create(18, 32, false, Image.FORMAT_RGBA8)
@@ -77,6 +144,23 @@ func run_ui_smoke_test() -> void:
 		extra_clip.close()
 	app.call("load_clipper_previews", preview_test_dir)
 	await process_frame
+	var preview_section: VBoxContainer = app.get("clip_preview_section")
+	app.call("set_selected_agent", "presenter", false)
+	if preview_section == null or not preview_section.visible:
+		fail("La vista de clips no aparece al seleccionar a Clipper.")
+		return
+	app.call("set_selected_agent", "news", false)
+	if preview_section.visible:
+		fail("Los clips de Clipper siguen visibles al seleccionar a Scout.")
+		return
+	app.call("set_selected_agent", "publisher", false)
+	if preview_section.visible:
+		fail("Los clips de Clipper siguen visibles al seleccionar a Publisher.")
+		return
+	app.call("set_selected_agent", "presenter", false)
+	if not preview_section.visible:
+		fail("Los clips de Clipper no reaparecen al volver a seleccionarlo.")
+		return
 	if preview_row.get_child_count() != 3:
 		fail("La vista de Clipper no presentó los tres clips generados en una fila.")
 		return
@@ -89,13 +173,28 @@ func run_ui_smoke_test() -> void:
 	if profile_scroll.get_v_scroll_bar().visible:
 		fail("El panel de perfil todavía necesita scroll con tres clips en 1600×900.")
 		return
+	manifest_file=FileAccess.open(preview_test_dir.path_join("manifest.json"),FileAccess.WRITE)
+	manifest_file.store_string(JSON.stringify({"target_languages": ["es"], "export_format": "mkv"}))
+	manifest_file.close()
+	for index in range(1,4):
+		var mkv_clip:=FileAccess.open(preview_test_dir.path_join("clip_%02d_es.mkv" % index),FileAccess.WRITE)
+		if mkv_clip==null:
+			fail("No se pudo preparar el clip MKV %d para la prueba visual." % index)
+			return
+		mkv_clip.store_8(0)
+		mkv_clip.close()
+	app.call("load_clipper_previews", preview_test_dir)
+	await process_frame
+	if preview_row.get_child_count()!=3 or not preview_section.visible:
+		fail("La vista de clips no reconoció los contenedores MKV del manifiesto.")
+		return
 	app.call("load_clipper_previews", "")
 	DirAccess.remove_absolute(preview_path)
-	DirAccess.remove_absolute(preview_test_dir.path_join("clip_01_es.mp4"))
 	DirAccess.remove_absolute(preview_test_dir.path_join("manifest.json"))
-	for index in range(2, 4):
+	for index in range(1, 4):
 		DirAccess.remove_absolute(preview_test_dir.path_join("preview_%02d.jpg" % index))
 		DirAccess.remove_absolute(preview_test_dir.path_join("clip_%02d_es.mp4" % index))
+		DirAccess.remove_absolute(preview_test_dir.path_join("clip_%02d_es.mkv" % index))
 	DirAccess.remove_absolute(preview_test_dir)
 	var appearance_specs: Array = app.get("runtime_agent_specs")
 	if appearance_specs.size() != 6:
@@ -183,6 +282,10 @@ func run_ui_smoke_test() -> void:
 		if chat_panel.get_global_rect().end.x > viewport_width + 1.0:
 			fail("El chat sale del viewport en %s." % str(size))
 			return
+		var selector_rect: Rect2=(app.get("agent_selector_panel") as Control).get_global_rect()
+		if selector_rect.position.x<0.0 or selector_rect.end.x>viewport_width+1.0:
+			fail("El selector rápido sale del viewport en %s." % str(size))
+			return
 	root.size = original_size
 	await process_frame
 	app.call("show_workflow_section", "scout")
@@ -208,7 +311,82 @@ func run_ui_smoke_test() -> void:
 		return
 	welcome.hide()
 	app.get("settings_overlay").hide()
-	print("UI_SMOKE_OK · equipo FREE · nombres normalizados · saludos · nueve ajustes · acciones · cuatro tamaños · guía")
+	var workspace_button:=app.get("workspace_button") as MenuButton
+	var workspace_menu:=workspace_button.get_popup() if workspace_button!=null else null
+	if workspace_menu==null or workspace_menu.get_item_count()!=8:
+		fail("El menú de herramientas no ofrece oficina y las seis secciones del Centro.")
+		return
+	app.call("_on_workspace_menu_item",3)
+	await process_frame
+	var workspace_panel:=app.get("workspace_panel") as Control
+	var workspace_tabs:=app.get("workspace_tabs") as TabContainer
+	if workspace_panel==null or not workspace_panel.visible or workspace_tabs.current_tab!=2:
+		fail("El acceso de Kanban no abrió el Centro directamente en la pestaña de tareas.")
+		return
+	var context_panel:=app.get("context_panel") as Control
+	context_panel.show()
+	var click_event:=InputEventMouseButton.new()
+	click_event.button_index=MOUSE_BUTTON_LEFT
+	click_event.pressed=true
+	click_event.position=context_panel.get_global_rect().get_center()
+	app.call("_input",click_event)
+	if not context_panel.visible:
+		fail("Un clic dentro de la tarjeta contextual atravesó la interfaz y la cerró.")
+		return
+	context_panel.hide()
+	var escape_event:=InputEventKey.new()
+	escape_event.keycode=KEY_ESCAPE
+	escape_event.pressed=true
+	app.call("_input",escape_event)
+	for _frame in range(20):
+		await process_frame
+	if workspace_panel.visible:
+		fail("Escape no cerró el Centro de agentes.")
+		return
+	root.size=Vector2i(1600,900)
+	await process_frame
+	var hud:=app.get_node_or_null("HUD · API real/Superficie de interfaz") as Control
+	var temp_window:=PanelContainer.new()
+	temp_window.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	temp_window.position=Vector2(20,20)
+	temp_window.custom_minimum_size=Vector2(400,320)
+	hud.add_child(temp_window)
+	var drag_header:=HBoxContainer.new()
+	temp_window.add_child(drag_header)
+	var resize_grip:=Button.new()
+	temp_window.add_child(resize_grip)
+	temp_window.size=Vector2(400,320)
+	await process_frame
+	app.set("floating_window_rects",{})
+	app.call("register_floating_window",temp_window,drag_header,resize_grip,"smoke")
+	var drag_press:=InputEventMouseButton.new()
+	drag_press.button_index=MOUSE_BUTTON_LEFT
+	drag_press.pressed=true
+	drag_press.global_position=Vector2(30,30)
+	app.call("_on_floating_window_header_input",drag_press,temp_window,"smoke")
+	var drag_motion:=InputEventMouseMotion.new()
+	drag_motion.global_position=Vector2(100,90)
+	app.call("_input",drag_motion)
+	if temp_window.global_position.distance_to(Vector2(90,80))>1.0:
+		fail("El marco común no siguió el arrastre de la barra de título.")
+		return
+	app.set("floating_drag_panel",null)
+	app.set("floating_drag_key","")
+	var resize_press:=InputEventMouseButton.new()
+	resize_press.button_index=MOUSE_BUTTON_LEFT
+	resize_press.pressed=true
+	resize_press.global_position=temp_window.global_position+temp_window.size
+	app.call("_on_floating_window_resize_input",resize_press,temp_window,"smoke")
+	var resize_motion:=InputEventMouseMotion.new()
+	resize_motion.global_position=resize_press.global_position+Vector2(40,30)
+	app.call("_input",resize_motion)
+	if temp_window.size.distance_to(Vector2(440,350))>1.0:
+		fail("El marco común no aplicó el redimensionado desde su esquina.")
+		return
+	app.set("floating_drag_panel",null)
+	app.set("floating_resize_panel",null)
+	temp_window.queue_free()
+	print("UI_SMOKE_OK · equipo FREE · navegación · Escape · clics protegidos · mover/redimensionar ventanas · cuatro tamaños")
 	app.queue_free()
 	await process_frame
 	quit(0)

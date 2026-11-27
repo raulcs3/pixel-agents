@@ -88,12 +88,12 @@ La puntuación y el motivo de esta primera búsqueda se basan solo en metadatos;
 ### Fase 3 · Clipper local de vídeo
 
 - Integrada la lista de vídeos que el usuario coloca en `inputs/authorized_videos` y una acción para procesarlos en el HUD.
-- El backend analiza duración/audio con FFprobe, transcribe con Faster-Whisper small en CPU int8, selecciona una ventana de voz de hasta 45 s, prepara SRT en español/inglés con Ollama y exporta vídeo vertical 1080×1920 con FFmpeg. Prueba NVENC y alternativa x264.
+- El backend analiza duración/audio con FFprobe, transcribe con Faster-Whisper small en CPU int8, selecciona momentos por densidad de voz, prepara SRT en español/inglés con Ollama y exporta con FFmpeg. La ficha y preferencias locales admiten 9:16/16:9/1:1, 720p/1080p, subtítulos configurables, selección por estilo/ritmo, música local y contenedores MP4/MOV/MKV. Se mantiene NVENC con alternativa x264.
 - Cada fase queda registrada en la ficha de tarea; el manifiesto incluye los archivos y parámetros producidos.
 - FFmpeg y el entorno Python aislado están instalados bajo `godot_office/tools`; el modelo pequeño está cacheado en `godot_office/models`.
 - El ejecutable nuevo `release/Pixel Agents Content Factory Clipper.exe` se exportó sin sobrescribir builds anteriores. La API del `.exe` reportó herramientas disponibles; se procesó el vídeo sintético local de prueba y se produjeron clips ES/EN, subtítulos y transcripción. Un segundo chequeo consultó Commons desde el mismo ejecutable y devolvió dos resultados con atribución/licencia.
 
-Límites actuales de Clipper: recorte centrado sin seguimiento de caras, selección heurística por densidad de voz, subtítulos estáticos, máximo de 30 minutos/1,5 GB y solo español e inglés.
+Límites actuales de Clipper: recorte centrado sin seguimiento de caras, selección heurística por densidad de voz, subtítulos estáticos, máximo de 30 minutos/1,5 GB y solo español e inglés. Los estilos avanzados de montaje, música y publicación automática aún no están conectados.
 
 ### Fase 4 · Publisher con cola local y aprobación
 
@@ -125,3 +125,50 @@ Fases completadas: auditoría; shell adaptable y paneles; acciones guiadas y cha
 - Verificado: importación y arranque headless de Godot, prueba automatizada `godot_office/tests/ui_smoke_test.gd`, acciones principales y tamaños 1120×700, 1280×800, 1600×900 y 1920×1080.
 - La captura y revisión visual manual no estuvo disponible porque el puente Computer Use no arrancó en esta sesión. La documentación de auditoría recoge esta limitación.
 - La interfaz no activa todavía adjuntos, selector de idioma/modelo, tema claro, integraciones externas, nube, pagos ni cosméticos interactivos; se muestran como próximos cuando aparecen en Ajustes.
+
+### Fase 7 · Automatizaciones locales de Clipper
+
+- El planificador local revisa las carpetas configuradas mientras la aplicación está abierta. Al crear una automatización, los vídeos que ya estaban en origen quedan marcados como conocidos para evitar procesarlos retroactivamente.
+- Se pueden configurar nombre, carpetas locales, perfil, frecuencia (15 min, 1 h, 6 h, 24 h), 1–3 clips, estabilidad mínima del archivo (0–120 min) y modo supervisado/autónomo.
+- Supervisado es el valor inicial: detecta vídeos nuevos y crea tareas «Pendiente de aprobación». El usuario puede aprobar u omitirlas; la aprobación valida que el vídeo no haya cambiado y sigue usando `run_clipper_task`, el motor actual. Autónomo procesa un vídeo nuevo por ciclo cuando Clipper está libre y activo.
+- La ficha permite editar, pausar, reanudar y eliminar reglas. No se puede borrar un perfil usado por una automatización activa. Las reglas persisten en `clipper_automations.json`; se conserva historial de tareas.
+- No hay acceso a nube ni publicación externa. El planificador se detiene al cerrar la aplicación. El escaneo inicial solo recorre archivos de vídeo directamente dentro de la carpeta de origen (no subcarpetas); el modo autónomo no solicita aprobación por archivo.
+- Pruebas: persistencia, exclusión de archivos preexistentes, cola supervisada/aprobación omitida y protección de perfiles; sintaxis Python, 13 pruebas unitarias y smoke test de Godot pasan. La inspección real de la UI detectó que el gestor aparecía al iniciar y su selector no había cargado perfiles; se corrigió, quedó oculto al inicio y en `Pixel Agents - Clipper Phase 7.1.exe` se comprobó que el botón abre el gestor con TikTok, supervisado y lista vacía correctamente representados. El primer `.exe` se mantuvo en uso; la compilación corregida usa un archivo y puerto separados. Godot informa de limitaciones del almacén de certificados y escritura de logs en este entorno.
+
+### Fase 8 · Evolución y árbol de habilidades de Clipper
+
+- Se conserva el registro común `agent_progress.json`: cada trabajo real de Clipper completado suma 20 XP y persiste. Los errores no suman experiencia; cada 100 XP avanza un nivel.
+- La ficha de Milo incorpora acceso a un árbol visual consultado desde la API. Los hitos se calculan con XP real: editor local desde el inicio, dominio de perfiles a 100 XP, curador de estilos a 200 XP y operador de automatizaciones a 300 XP. Seguimiento de caras aparece como próximo y se identifica claramente como no implementado.
+- Los hitos reflejan maestría, no restringen funciones: edición, perfiles, referencias y automatizaciones siguen accesibles desde nivel 1. El sistema de progresión continúa vinculado al gestor común de agentes.
+- Pruebas: estado de hitos en 0, 100 y 200 XP; árbol y entrada desde la ficha verificados en smoke test de Godot. Sin dependencias añadidas.
+
+### Vida de la oficina · movimiento de agentes
+
+- Al abrir la oficina, Nexa, Milo y Zenith se reúnen, saludan y muestran un mensaje breve de bienvenida. Después se dispersan por turnos hacia sus puestos y permanecen de pie mientras pasean.
+- Los paseos usan nodos de ruta explícitos que evitan escritorios y muebles. Se corrigió el paso de la cafetería, se retiró un tramo que cruzaba un escritorio y se ajustaron las rutas a la zona de descanso.
+- Cada tramo comprueba obstáculos con rayos de seguridad y mantiene separación respecto a los demás agentes. Si un tramo no puede completarse, se detiene y muestra un aviso en vez de seguir atravesando un obstáculo.
+- En los descansos pueden acercarse al café o a la zona lounge. El punto de espera junto al puesto queda desplazado a un ramal lateral para que no se solape con la silla ni bloquee el pasillo; al trabajar se sientan en ella.
+- Las notificaciones temporales aparecen debajo del selector para conservar libre la zona de selección y evitar que ambas capas se tapen.
+- Smoke tests: bienvenida y UI; recorridos de los tres agentes a cafetería y lounge y regreso al punto lateral; inicio y fin de trabajo con comprobación de postura y separación de la silla.
+- Compilación siguiente: `release/Pixel Agents - Clipper Phase 8.3.exe`.
+
+### Fase 9.0 · Centro de agentes y operaciones
+
+- El selector de retratos sigue en el área central del encabezado de la oficina; la ficha contextual del personaje incluye su estado y última tarea y enlaza con el Centro de agentes.
+- El Centro reúne conversaciones persistentes por agente, sesiones recuperables, Kanban, consola derivada de eventos, analítica basada en registros reales y perfiles locales.
+- El historial antiguo se migra al nuevo formato de sesiones. Se quitó el borrado automático de conversaciones que ocurría al abrir la aplicación.
+- El panel central se puede mover/redimensionar y recuerda su rectángulo. La zona temporal de notificaciones conserva prioridad visual sobre el panel.
+- La pose sentada se ajustó para reducir el cruce entre el torso, las piernas y el asiento.
+- Alcance y límites: las métricas y perfiles se basan en datos locales; no hay proveedor/modelo alternativo, costes, adjuntos, micrófono ni marketplace externo conectados. Se documenta en [agent-center-operations.md](agent-center-operations.md).
+- Validación de 9.0: sintaxis Python, importación del proyecto y arranque headless. La captura de escritorio inicialmente apareció negra; al traer la ventana de Godot al frente se pudo ver la interfaz.
+- El Centro queda documentado en [agent-center-operations.md](agent-center-operations.md), incluidos sus límites de proveedor, adjuntos y ventanas todavía no integradas.
+
+### Fase 9.1–9.3 · navegación, ventanas y legibilidad de agentes
+
+- El menú superior permite saltar directamente a Oficina 3D, Centro de agentes, Operaciones, Kanban, Eventos, Analítica y Agentes disponibles.
+- Escape cierra los ajustes, el Centro, el roster o la tarjeta contextual según la capa visible. Los clics dentro de esos paneles ya no llegan al selector 3D ni alteran el agente por debajo.
+- Centro, Equipo y Ajustes comparten marco movible/redimensionable y guardan su geometría; el menú superior abre directamente la sección solicitada.
+- El smoke test de UI confirma navegación directa al Kanban, cierre del Centro, protección de clics y movimiento/redimensionado del marco. El smoke test de navegación termina con `NAVIGATION_SMOKE_OK`, incluida la separación de sillas y compañeros.
+- Se exportó `release/Pixel Agents - Clipper Phase 9.3.exe`; inspección visual confirmó etiquetas legibles y separadas para Zenith, Nexa y Milo en la oficina.
+- El posicionamiento en pantalla de las etiquetas evita su solapamiento cuando los agentes se agrupan.
+- Releases: 9.3, 9.2 y 9.1 son las tres versiones recientes. 9.0 y 7.0 siguen en la carpeta porque las aplicaciones están abiertas y Windows bloquea sus ejecutables.
